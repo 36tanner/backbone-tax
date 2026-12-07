@@ -59,6 +59,12 @@ function build() {
   }
   fs.copyFileSync(path.join(root, 'tax.js'), path.join(out, 'assets', 'tax.js'));
   fs.copyFileSync(path.join(root, 'basis.js'), path.join(out, 'assets', 'basis.js'));
+  fs.copyFileSync(path.join(root, 'stub-parse.js'), path.join(out, 'assets', 'stub-parse.js'));
+  // pdf.js (self-hosted so pay stubs are read without any third-party request)
+  fs.mkdirSync(path.join(out, 'assets', 'vendor'), { recursive: true });
+  for (const f of ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
+    fs.copyFileSync(path.join(root, 'node_modules', 'pdfjs-dist', 'build', f), path.join(out, 'assets', 'vendor', f));
+  }
 
   const head = read(path.join(site, 'partials', 'head.html'));
   const header = read(path.join(site, 'partials', 'header.html'));

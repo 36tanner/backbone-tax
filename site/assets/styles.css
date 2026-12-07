@@ -215,6 +215,18 @@ p { margin: 0 0 14px; }
 .report-done { font-size: 14.5px; color: var(--ok); font-weight: 500; margin: 0; }
 @media (max-width: 420px) { .report-form { flex-direction: column; } }
 
+/* ---------- Pay-stub reader ---------- */
+
+.upload { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+.upload .help { margin: 0; font-size: 12.5px; color: var(--muted); }
+.stub-review { margin-top: 14px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+.stub-review .review-head p { margin: 4px 0 0; font-size: 13.5px; color: var(--ink-2); }
+.stub-review .ledger tr.missing td { color: var(--muted); }
+.review-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.review-done { margin: 0; color: var(--ok); font-weight: 500; font-size: 14.5px; }
+.review-error { margin: 0; color: var(--warn); font-size: 14.5px; }
+.review-wait { margin: 0; color: var(--ink-2); font-size: 14.5px; }
+
 /* ---------- Filing guide ---------- */
 
 .lot + .lot { margin-top: 16px; }

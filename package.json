@@ -2,6 +2,7 @@
   "name": "usebackbone",
   "private": true,
   "dependencies": {
-    "@vercel/blob": "2.9.0"
+    "@vercel/blob": "2.9.0",
+    "pdfjs-dist": "6.5.438"
   }
 }
