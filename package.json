@@ -4,5 +4,8 @@
   "dependencies": {
     "@vercel/blob": "2.9.0",
     "pdfjs-dist": "6.5.438"
+  },
+  "overrides": {
+    "zod": "4.6.7"
   }
 }
