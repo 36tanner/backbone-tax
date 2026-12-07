@@ -1,5 +1,8 @@
 {
   "cleanUrls": true,
   "outputDirectory": "public",
-  "crons": [{ "path": "/api/cron-reminders", "schedule": "0 15 * * *" }]
+  "crons": [
+    { "path": "/api/cron-reminders", "schedule": "0 15 * * *" },
+    { "path": "/api/cron-digest", "schedule": "0 16 * * 1" }
+  ]
 }

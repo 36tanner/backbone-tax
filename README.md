@@ -51,4 +51,4 @@ Vercel serves `public/` (see `vercel.json`) and the functions in `api/`. Signups
 | `RESEND_API_KEY` | Sending reminder, confirmation and lead-notification emails. Without it everything still saves; emails are skipped. |
 | `EMAIL_FROM` | Optional sender, default `Backbone <reminders@usebackbone.one>` (domain must be verified in Resend) |
 | `NOTIFY_EMAIL` | Optional address for lead notifications, default the contact address |
-| `CRON_SECRET` | Authorizes Vercel Cron to call `/api/cron-reminders` (daily, 15:00 UTC) |
+| `CRON_SECRET` | Authorizes Vercel Cron: `/api/cron-reminders` (daily 15:00 UTC) and `/api/cron-digest` (weekly business digest to the owner, Mondays 16:00 UTC) |
