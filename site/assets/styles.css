@@ -8,14 +8,14 @@
   --muted: #6b717b;
   --line: #e5e3dc;
   --line-strong: #d3d0c6;
-  --accent: #0f5c4a;
+  --accent: #004225;
   --accent-ink: #ffffff;
-  --accent-tint: #e8f1ed;
+  --accent-tint: #e4ede7;
   --warn: #8a4a0c;
   --warn-tint: #fbf1e4;
   --ok: #1d6b3f;
   --ok-tint: #e9f4ec;
-  --focus: #2f7d68;
+  --focus: #1e5a3a;
 
   --serif: "Source Serif 4", Georgia, "Times New Roman", serif;
   --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -35,14 +35,14 @@
     --muted: #9a9890;
     --line: #2a2e2c;
     --line-strong: #3a3f3c;
-    --accent: #6fc2a6;
-    --accent-ink: #0d1a16;
-    --accent-tint: #18302a;
+    --accent: #7fb592;
+    --accent-ink: #0b1a12;
+    --accent-tint: #14281c;
     --warn: #f0b06e;
     --warn-tint: #2f2418;
     --ok: #8fd3a5;
     --ok-tint: #17291e;
-    --focus: #6fc2a6;
+    --focus: #7fb592;
     --shadow: none;
   }
 }
