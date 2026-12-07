@@ -65,6 +65,14 @@ function build() {
   for (const f of ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
     fs.copyFileSync(path.join(root, 'node_modules', 'pdfjs-dist', 'build', f), path.join(out, 'assets', 'vendor', f));
   }
+  // Tesseract OCR for photos and scans, also self-hosted. The browser downloads one core variant.
+  const tess = path.join(out, 'assets', 'vendor', 'tesseract');
+  fs.mkdirSync(path.join(tess, 'lang'), { recursive: true });
+  for (const f of ['tesseract.min.js', 'worker.min.js']) fs.copyFileSync(path.join(root, 'node_modules', 'tesseract.js', 'dist', f), path.join(tess, f));
+  for (const f of ['tesseract-core-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js', 'tesseract-core-relaxedsimd-lstm.wasm.js']) {
+    fs.copyFileSync(path.join(root, 'node_modules', 'tesseract.js-core', f), path.join(tess, f));
+  }
+  fs.copyFileSync(path.join(root, 'node_modules', '@tesseract.js-data', 'eng', '4.0.0_best_int', 'eng.traineddata.gz'), path.join(tess, 'lang', 'eng.traineddata.gz'));
 
   const head = read(path.join(site, 'partials', 'head.html'));
   const header = read(path.join(site, 'partials', 'header.html'));

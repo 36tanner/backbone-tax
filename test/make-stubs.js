@@ -34,8 +34,23 @@ const workday = `<style>${css}</style><h2>Globex Inc. Pay Slip</h2>
 (async () => {
   const b = await chromium.launch();
   for (const [name, html] of [['adp-ca', adp], ['workday-nyc', workday]]) {
-    const p = await b.newPage(); await p.setContent(html);
+    const p = await b.newPage({ viewport: { width: 850, height: 1000 }, deviceScaleFactor: 2 }); await p.setContent(html);
     await p.pdf({ path: path.join(__dirname, 'fixtures', name + '.pdf'), format: 'Letter' });
+    const clean = await p.screenshot({ fullPage: true });
+    require('fs').writeFileSync(path.join(__dirname, 'fixtures', name + '.png'), clean);
+    // Degraded "phone photo": uneven lighting, slight rotation, blur, heavy JPEG compression.
+    const photo = await p.evaluate(async (b64) => {
+      const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+      const d = document.createElement('canvas'); d.width = img.width; d.height = img.height;
+      const g = d.getContext('2d');
+      const grad = g.createLinearGradient(0, 0, d.width, d.height); grad.addColorStop(0, '#f4f1e8'); grad.addColorStop(1, '#c9c4b2');
+      g.fillStyle = grad; g.fillRect(0, 0, d.width, d.height);
+      g.filter = 'blur(0.7px)'; g.globalCompositeOperation = 'multiply';
+      g.translate(d.width / 2, d.height / 2); g.rotate(1.2 * Math.PI / 180); g.translate(-d.width / 2, -d.height / 2);
+      g.drawImage(img, 0, 0);
+      return d.toDataURL('image/jpeg', 0.55).split(',')[1];
+    }, clean.toString('base64'));
+    require('fs').writeFileSync(path.join(__dirname, 'fixtures', name + '-photo.jpg'), Buffer.from(photo, 'base64'));
   }
   await b.close(); console.log('fixtures written');
 })();

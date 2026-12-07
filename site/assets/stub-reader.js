@@ -1,5 +1,7 @@
-// Reads a pay-stub PDF entirely in the browser (pdf.js), shows what was found for review,
-// then fills the year-end check form. Nothing is uploaded.
+// Reads a pay stub entirely in the browser, shows what was found for review, then fills the
+// year-end check form. Nothing is uploaded.
+//   Digital PDFs: text and positions come straight from pdf.js (fast, exact).
+//   Photos, screenshots and scanned PDFs: Tesseract OCR (self-hosted) reads the image first.
 (function () {
   'use strict';
 
@@ -30,9 +32,12 @@
     return pdfjs;
   }
 
-  async function extractLines(file) {
+  async function openPdf(file) {
     const lib = await loadPdfjs();
-    const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    return lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  }
+
+  async function pdfTextLines(doc) {
     const items = [];
     const pages = Math.min(doc.numPages, 3); // pay stubs are 1-2 pages; ignore long attachments
     for (let p = 1; p <= pages; p++) {
@@ -44,12 +49,83 @@
     return { lines: StubParse.groupLines(items), textCount: items.filter((i) => i.str.trim()).length };
   }
 
+  // ---------- OCR (photos, screenshots, scans) ----------
+
+  let tessWorker = null;
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const el = document.createElement('script');
+      el.src = src; el.onload = resolve; el.onerror = () => reject(new Error('load ' + src));
+      document.head.appendChild(el);
+    });
+  }
+
+  async function getOcr() {
+    if (tessWorker) return tessWorker;
+    if (!window.Tesseract) await loadScript('/assets/vendor/tesseract/tesseract.min.js');
+    const base = location.origin + '/assets/vendor/tesseract';
+    tessWorker = await window.Tesseract.createWorker('eng', 1, {
+      workerPath: base + '/worker.min.js',
+      corePath: base,
+      langPath: base + '/lang',
+      workerBlobURL: false,
+      logger: (m) => {
+        if (m.status === 'recognizing text' && typeof m.progress === 'number') {
+          setWait(`Reading text from the image… ${Math.round(m.progress * 100)}%`);
+        }
+      },
+    });
+    return tessWorker;
+  }
+
+  // Scale large photos down (OCR gets slower, not better, past ~2400px) and small screenshots up.
+  async function toCanvas(source) {
+    const w = source.width, h = source.height;
+    const target = Math.max(w, h) > 2400 ? 2400 / Math.max(w, h) : Math.max(w, h) < 1400 ? 1400 / Math.max(w, h) : 1;
+    const c = document.createElement('canvas');
+    c.width = Math.round(w * target); c.height = Math.round(h * target);
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(source, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  async function imageToCanvas(file) {
+    const bitmap = await createImageBitmap(file);
+    return toCanvas(bitmap);
+  }
+
+  async function pdfPageToCanvas(doc) {
+    const page = await doc.getPage(1);
+    const vp = page.getViewport({ scale: 2.5 });
+    const c = document.createElement('canvas');
+    c.width = vp.width; c.height = vp.height;
+    await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    return c;
+  }
+
+  async function ocrLines(canvas) {
+    setWait('Loading text recognition (about 6 MB, first time only)…');
+    const worker = await getOcr();
+    setWait('Reading text from the image…');
+    const { data } = await worker.recognize(canvas, { rotateAuto: true }, { blocks: true });
+    const words = StubParse.wordsFromBlocks(data.blocks);
+    return { lines: StubParse.fromOcrWords(words), textCount: words.length, confidence: data.confidence };
+  }
+
+  function setWait(text) {
+    const el = review.querySelector('.review-wait');
+    if (el) el.textContent = text;
+    else show(`<p class="review-wait">${esc(text)}</p>`);
+  }
+
   function show(html) {
     review.innerHTML = html;
     review.classList.remove('hidden');
   }
 
-  function renderReview(r, fileName) {
+  function renderReview(r, fileName, viaOcr) {
     const rows = LABELS.map(([k, label, money]) => {
       const v = r[k];
       const has = v !== null && v !== undefined;
@@ -61,6 +137,7 @@
     if (r.payDate) notes.push(`Pay date ${r.payDate}${r.frequency ? `, paid ${r.frequency}` : ''}.`);
     if (r.perCheckIncludesRsu) notes.push('RSUs vested on this paycheck, so the per-paycheck amounts are higher than a normal check. Adjust them to a regular paycheck.');
     if (!r.columnsDetected) notes.push('We couldn\'t find the "Current" and "YTD" column headers, so double-check which column each number came from.');
+    if (viaOcr) notes.push('This was read from an image, so check each number closely: text recognition can mistake digits like 5 and 6 or 1 and 7.');
     if (r.ytdWages === null && r.grossYtd) notes.push(`We didn't find federal taxable wages. Gross pay YTD is ${fmt(r.grossYtd)}; taxable wages are usually lower after 401(k) and health deductions.`);
 
     show(`<div class="review-head"><strong>Found ${found} of ${LABELS.length} numbers in ${esc(fileName)}</strong>` +
@@ -95,24 +172,39 @@
   input.addEventListener('change', async () => {
     const file = input.files && input.files[0];
     if (!file) return;
-    if (file.type && file.type !== 'application/pdf') {
-      show('<p class="review-error">That\'s not a PDF. Download your pay stub as a PDF from your payroll portal (ADP, Workday, Gusto and others all offer this), or type the numbers below.</p>');
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    const isImage = /^image\//.test(file.type) || /\.(png|jpe?g|webp|heic)$/i.test(file.name);
+    if (!isPdf && !isImage) {
+      show('<p class="review-error">Use a PDF, screenshot or photo of your pay stub, or type the numbers below.</p>');
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      show('<p class="review-error">That file is over 10 MB, which is unusual for a pay stub. Try downloading just the latest pay statement.</p>');
+    if (file.size > 20 * 1024 * 1024) {
+      show('<p class="review-error">That file is over 20 MB. Try a smaller photo or just the latest pay statement.</p>');
       return;
     }
     show('<p class="review-wait">Reading your pay stub…</p>');
     try {
-      const { lines, textCount } = await extractLines(file);
-      if (textCount < 10) {
-        show('<p class="review-error">This PDF looks like a scan or photo, so there\'s no text for us to read. Download the original PDF from your payroll portal, or type the numbers below.</p>');
+      let result, viaOcr = false;
+      if (isPdf) {
+        const doc = await openPdf(file);
+        result = await pdfTextLines(doc);
+        if (result.textCount < 10) { viaOcr = true; result = await ocrLines(await pdfPageToCanvas(doc)); }
+      } else {
+        viaOcr = true;
+        let canvas;
+        try { canvas = await imageToCanvas(file); } catch (e) {
+          show('<p class="review-error">Your browser can\'t open that image format. Take a screenshot instead, or save the photo as JPEG.</p>');
+          return;
+        }
+        result = await ocrLines(canvas);
+      }
+      if (result.textCount < 10) {
+        show('<p class="review-error">We couldn\'t find readable text. Try a sharper, well-lit photo taken straight on, or type the numbers below.</p>');
         return;
       }
-      renderReview(StubParse.parse(lines), file.name);
+      renderReview(StubParse.parse(result.lines), file.name, viaOcr);
     } catch (e) {
-      show('<p class="review-error">We couldn\'t read that PDF. If it\'s password-protected, download an unprotected copy, or type the numbers below.</p>');
+      show(`<p class="review-error">We couldn't read that file${isPdf ? '. If the PDF is password-protected, download an unprotected copy' : ''}. You can type the numbers below.</p>`);
     }
   });
 })();

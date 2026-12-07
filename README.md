@@ -12,6 +12,7 @@ Tax tools for people paid in equity (RSUs, ESPP). Live at https://usebackbone.on
 | --- | --- |
 | `tax.js` | Year-end tax engine (pure functions, browser + Node) |
 | `basis.js` | Cost-basis engine for RSU/ESPP sales |
+| `stub-parse.js` | Pay-stub reader: turns positioned text (from pdf.js or Tesseract OCR) into form values |
 | `site/pages/` | Page bodies with a front-matter comment (title, description, path, nav) |
 | `site/partials/` | Shared head, header and footer |
 | `site/assets/` | Styles, page scripts, icons |
@@ -24,7 +25,12 @@ Tax tools for people paid in equity (RSUs, ESPP). Live at https://usebackbone.on
 ```sh
 npm install
 node test.js && node test-basis.js   # engine tests
+node test/stub.test.mjs              # pay-stub PDFs -> parser
+node test/ocr.test.mjs               # pay-stub images -> OCR -> parser
+node test/make-stubs.js              # regenerate sample stubs (needs Playwright)
 node scripts/build.js                # writes public/
 ```
+
+Pay stubs are read entirely in the browser: digital PDFs through pdf.js, photos and scans through Tesseract OCR. Both are self-hosted under `public/assets/vendor/`, so no file or text leaves the device.
 
 Vercel serves `public/` (see `vercel.json`) and the functions in `api/`. Signups and events are stored in the private Blob store `usebackbone-signups`.

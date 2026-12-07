@@ -171,7 +171,32 @@
     return result;
   }
 
-  const api = { parse, groupLines, toAmount, paychecksLeft, findDate };
+  // OCR adapter: Tesseract words (top-down pixel boxes) -> the same line structure pdf.js produces.
+  // OCR often confuses letters and digits inside amounts; repair tokens that are clearly numbers.
+  function repairOcrToken(t) {
+    const s = t.replace(/[—–]/g, '-');
+    if (!/^[\$(\-]?[\dOoSsIl|,.]+\)?$/.test(s)) return t;
+    if ((s.match(/\d/g) || []).length < 2) return t;
+    return s.replace(/[Oo]/g, '0').replace(/[Ss]/g, '5').replace(/[Il|]/g, '1');
+  }
+
+  function fromOcrWords(words) {
+    const items = words
+      .filter((w) => w.text && w.text.trim())
+      .map((w) => ({ str: repairOcrToken(w.text.trim()), x: w.bbox.x0, y: -(w.bbox.y0 + w.bbox.y1) / 2, w: w.bbox.x1 - w.bbox.x0, h: w.bbox.y1 - w.bbox.y0 }));
+    if (!items.length) return [];
+    const heights = items.map((i) => i.h).sort((a, b) => a - b);
+    const median = heights[Math.floor(heights.length / 2)];
+    return groupLines(items, Math.max(4, median * 0.6));
+  }
+
+  function wordsFromBlocks(blocks) {
+    const out = [];
+    for (const b of blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) for (const w of l.words || []) out.push(w);
+    return out;
+  }
+
+  const api = { parse, groupLines, toAmount, paychecksLeft, findDate, fromOcrWords, wordsFromBlocks, repairOcrToken };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.StubParse = api;
 })(typeof self !== 'undefined' ? self : this);
