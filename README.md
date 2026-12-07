@@ -37,8 +37,19 @@ node test/stub.test.mjs              # pay-stub PDFs -> parser
 node test/ocr.test.mjs               # pay-stub images -> OCR -> parser
 node test/make-stubs.js              # regenerate sample stubs (needs Playwright)
 node scripts/build.js                # writes public/
+node test/e2e.mjs                    # browser test of public/ (Playwright + Chromium; build first)
+BASE_URL=https://usebackbone.one node test/e2e.mjs   # same browser test against production
 node --env-file=.env.local scripts/report-stats.mjs [--days 7]   # report demand counts (after: vercel env pull .env.local)
 ```
+
+First time running the browser test outside a machine that already has Chromium: `npx playwright install chromium`.
+
+### Automated testing
+
+- `.github/workflows/ci.yml` runs on every push and pull request: engine tests, pay-stub tests, build, then `test/e2e.mjs` against `public/` served locally.
+- `.github/workflows/smoke.yml` runs every 6 hours (and on manual dispatch from the Actions tab) against https://usebackbone.one: `test/e2e.mjs`, plus `GET /api/lead` → 405, `GET /api/cron-reminders` without auth → 401, `/sitemap.xml` → 200. On failure it opens an issue labeled `smoke-failure`, or comments on the open one. It never submits forms or POSTs to the APIs, since those write real records.
+
+`test/e2e.mjs` loads each tool page at 375px, fills sample inputs, and checks that the result figure renders, no script errors are thrown, and nothing scrolls sideways.
 
 Pay stubs are read entirely in the browser: digital PDFs through pdf.js, photos and scans through Tesseract OCR. Both are self-hosted under `public/assets/vendor/`, so no file or text leaves the device.
 
