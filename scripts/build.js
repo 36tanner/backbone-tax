@@ -59,6 +59,7 @@ function build() {
   }
   fs.copyFileSync(path.join(root, 'tax.js'), path.join(out, 'assets', 'tax.js'));
   fs.copyFileSync(path.join(root, 'basis.js'), path.join(out, 'assets', 'basis.js'));
+  fs.copyFileSync(path.join(root, 'w4.js'), path.join(out, 'assets', 'w4.js'));
   fs.copyFileSync(path.join(root, 'stub-parse.js'), path.join(out, 'assets', 'stub-parse.js'));
   // pdf.js (self-hosted so pay stubs are read without any third-party request)
   fs.mkdirSync(path.join(out, 'assets', 'vendor'), { recursive: true });
@@ -87,7 +88,7 @@ function build() {
 ${head.replace('{{title}}', escAttr(meta.title)).replace(/\{\{title\}\}/g, escAttr(meta.title))
   .replace(/\{\{description\}\}/g, escAttr(meta.description)).replace(/\{\{path\}\}/g, meta.path)}</head>
 <body>
-${header.replace('{{nav_home}}', nav('home')).replace('{{nav_filing}}', nav('filing')).replace('{{nav_accuracy}}', nav('accuracy'))}
+${header.replace('{{nav_home}}', nav('home')).replace('{{nav_w4}}', nav('w4')).replace('{{nav_filing}}', nav('filing')).replace('{{nav_accuracy}}', nav('accuracy'))}
 ${body.replace('{{cases}}', file === 'accuracy.html' ? casesTable() : '')}
 ${footer}</body>
 </html>

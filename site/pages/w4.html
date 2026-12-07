@@ -1,0 +1,172 @@
+<!--
+title: Set your 2027 W-4 so RSUs don't surprise you | Backbone
+description: Plan 2027 withholding for RSUs and bonuses. Get the exact extra amount for W-4 line 4(c), the RSU withholding rate to elect, and a quarterly estimate schedule if you'd rather pay that way.
+path: /w4
+nav: w4
+-->
+<main>
+  <section class="hero">
+    <div class="container">
+      <p class="eyebrow">2027 withholding planner</p>
+      <h1>Set your W-4 once, skip the April surprise</h1>
+      <p class="lede">RSUs and bonuses are withheld at a flat 22% federal, no matter your bracket. Enter what you expect for 2027 and get the exact number for line&nbsp;4(c) of your W-4, or the rate to elect on your RSUs.</p>
+      <ul class="facts">
+        <li>2027 IRS brackets</li>
+        <li>Federal, California, New York</li>
+        <li>Runs in your browser</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="container">
+    <div class="calc">
+      <form class="panel" id="w4" autocomplete="off" novalidate>
+        <section class="step">
+          <div class="step-head"><span class="step-num">01</span><h2 class="step-title">About you</h2></div>
+          <div class="fields">
+            <div class="field">
+              <label for="status">Filing status</label>
+              <select class="select" id="status">
+                <option value="single">Single</option>
+                <option value="mfj">Married filing jointly</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="state">State you live in</label>
+              <select class="select" id="state">
+                <option value="CA">California</option>
+                <option value="NY">New York (outside NYC)</option>
+                <option value="NYC">New York City</option>
+                <option value="none">No state income tax</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <section class="step">
+          <div class="step-head"><span class="step-num">02</span><h2 class="step-title">Your regular paycheck</h2></div>
+          <p class="step-desc">Use the current-period column of a recent pay stub. Your 2027 raise can go in if you know it.</p>
+          <div class="fields">
+            <div class="field">
+              <label for="wagePerCheck">Taxable wages per paycheck</label>
+              <div class="money"><input class="input" id="wagePerCheck" inputmode="decimal" placeholder="7,200"></div>
+            </div>
+            <div class="field">
+              <label for="checksPerYear">Paychecks per year</label>
+              <select class="select" id="checksPerYear">
+                <option value="26">26 (every two weeks)</option>
+                <option value="24">24 (twice a month)</option>
+                <option value="12">12 (monthly)</option>
+                <option value="52">52 (weekly)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="fedPerCheck">Federal withheld per paycheck</label>
+              <div class="money"><input class="input" id="fedPerCheck" inputmode="decimal" placeholder="1,450"></div>
+            </div>
+            <div class="field st">
+              <label for="statePerCheck">State withheld per paycheck</label>
+              <div class="money"><input class="input" id="statePerCheck" inputmode="decimal" placeholder="600"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="step">
+          <div class="step-head"><span class="step-num">03</span><h2 class="step-title">RSUs and bonus in 2027</h2></div>
+          <p class="step-desc">Your best estimate. Shares vesting × today's price is fine; you can rerun this mid-year.</p>
+          <div class="fields">
+            <div class="field">
+              <label for="rsuVests">RSUs vesting in 2027</label>
+              <div class="money"><input class="input" id="rsuVests" inputmode="decimal" placeholder="150,000"></div>
+            </div>
+            <div class="field">
+              <label for="bonus">Cash bonus</label>
+              <div class="money"><input class="input" id="bonus" inputmode="decimal" placeholder="0"></div>
+            </div>
+          </div>
+          <details class="disclose">
+            <summary>How do I estimate my vests?</summary>
+            <div class="body">
+              <p>Your brokerage (Schwab, E*Trade, Fidelity, Morgan Stanley) lists upcoming vests by date and share count. Add up the shares vesting in 2027 and multiply by today's price. If the stock moves a lot, rerun this in the spring.</p>
+            </div>
+          </details>
+        </section>
+
+        <section class="step hidden" id="spouse">
+          <div class="step-head"><span class="step-num">03b</span><h2 class="step-title">Your spouse, 2027</h2></div>
+          <div class="fields">
+            <div class="field full">
+              <label for="spouseWages">Taxable wages, including RSUs and bonus</label>
+              <div class="money"><input class="input" id="spouseWages" inputmode="decimal" placeholder="0"></div>
+            </div>
+            <div class="field">
+              <label for="spouseFedWithheld">Federal withheld for the year</label>
+              <div class="money"><input class="input" id="spouseFedWithheld" inputmode="decimal" placeholder="0"></div>
+            </div>
+            <div class="field st">
+              <label for="spouseStateWithheld">State withheld for the year</label>
+              <div class="money"><input class="input" id="spouseStateWithheld" inputmode="decimal" placeholder="0"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="step">
+          <div class="step-head"><span class="step-num">04</span><h2 class="step-title">Everything else</h2></div>
+          <p class="step-desc">Leave blank if it doesn't apply.</p>
+          <div class="fields">
+            <div class="field full">
+              <label for="otherIncome">Interest, dividends and short-term gains</label>
+              <div class="money"><input class="input" id="otherIncome" inputmode="decimal" placeholder="0"></div>
+            </div>
+            <div class="field">
+              <label for="propertyTax">Property tax</label>
+              <div class="money"><input class="input" id="propertyTax" inputmode="decimal" placeholder="0"></div>
+            </div>
+            <div class="field">
+              <label for="otherItemized">Mortgage interest and charity</label>
+              <div class="money"><input class="input" id="otherItemized" inputmode="decimal" placeholder="0"></div>
+            </div>
+            <div class="field full">
+              <label for="priorYearTax">Your 2026 total federal tax</label>
+              <div class="money"><input class="input" id="priorYearTax" inputmode="decimal" placeholder="52,000"></div>
+              <span class="help">Line 24 of your 2026 Form 1040, or the estimate from our <a href="/">year-end check</a>. Paying 110% of it through withholding means no penalty, even if 2027 is a bigger year.</span>
+            </div>
+            <div class="field full">
+              <label class="check"><input type="checkbox" id="priorYearAgiOver150k" checked> 2026 adjusted gross income over $150,000</label>
+            </div>
+            <div class="field full">
+              <label for="checksLeft">Paychecks left when your new W-4 kicks in <span class="opt">(optional)</span></label>
+              <input class="input" id="checksLeft" inputmode="numeric" placeholder="All of them">
+              <span class="help">Starting mid-year? The extra gets spread over fewer paychecks.</span>
+            </div>
+          </div>
+        </section>
+      </form>
+
+      <aside class="results">
+        <section class="panel result" id="out" aria-live="polite">
+          <p class="result-label">2027 W-4 line 4(c)</p>
+          <p class="result-empty">Enter your paycheck and expected RSUs to see your number.</p>
+        </section>
+        <section class="panel signup">
+          <h3>Rerun this after your first vest</h3>
+          <p>One email when 2027 state tables are out and one before your first vest, so you can check you're still on track.</p>
+          <form id="signup" novalidate>
+            <label class="hp" for="website">Leave this empty</label>
+            <input class="hp" id="website" name="website" tabindex="-1" autocomplete="off">
+            <input class="input" type="email" id="email" name="email" placeholder="you@company.com" autocomplete="email" aria-label="Email address" required>
+            <button class="btn" type="submit">Remind me</button>
+          </form>
+          <p class="status" id="signupStatus" role="status"></p>
+        </section>
+
+        <a class="side-link" href="/accuracy">How we check our math</a>
+      </aside>
+    </div>
+  </div>
+
+  <button class="btn jump" id="jump" type="button">See my result</button>
+</main>
+<script src="/assets/tax.js"></script>
+<script src="/assets/w4.js"></script>
+<script src="/assets/w4-app.js"></script>

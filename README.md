@@ -12,6 +12,7 @@ Tax tools for people paid in equity (RSUs, ESPP). Live at https://usebackbone.on
 | --- | --- |
 | `tax.js` | Year-end tax engine (pure functions, browser + Node) |
 | `basis.js` | Cost-basis engine for RSU/ESPP sales |
+| `w4.js` | 2027 withholding planner (W-4 line 4(c), RSU election, estimate schedule) |
 | `stub-parse.js` | Pay-stub reader: turns positioned text (from pdf.js or Tesseract OCR) into form values |
 | `site/pages/` | Page bodies with a front-matter comment (title, description, path, nav) |
 | `site/partials/` | Shared head, header and footer |
@@ -24,7 +25,7 @@ Tax tools for people paid in equity (RSUs, ESPP). Live at https://usebackbone.on
 
 ```sh
 npm install
-node test.js && node test-basis.js   # engine tests
+node test.js && node test-basis.js && node test-w4.js   # engine tests
 node test/stub.test.mjs              # pay-stub PDFs -> parser
 node test/ocr.test.mjs               # pay-stub images -> OCR -> parser
 node test/make-stubs.js              # regenerate sample stubs (needs Playwright)

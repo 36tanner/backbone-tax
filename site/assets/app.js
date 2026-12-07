@@ -154,7 +154,8 @@
       (F.safeHarborTarget ? ` Safe-harbor target: ${usd(F.safeHarborTarget)}.` : ' Add last year\'s tax to check the safe-harbor rule.') +
       '</p></details>';
 
-    html += '<div class="result-actions"><button class="btn secondary" type="button" id="printBtn">Save as PDF</button></div>';
+    html += '<div class="result-actions"><button class="btn secondary" type="button" id="printBtn">Save as PDF</button>' +
+      '<a class="btn secondary" href="/w4">Fix my 2027 withholding</a></div>';
 
     lastBucket = oweBucket(owe);
     html += reportOfferHtml();

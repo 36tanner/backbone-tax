@@ -18,8 +18,25 @@
     saltCap: 40400, saltPhaseoutStart: 505000, saltPhaseoutRate: 0.30, saltFloor: 10000,
   };
 
-  function saltCap(magi) {
-    return Math.max(FED.saltFloor, FED.saltCap - Math.max(0, magi - FED.saltPhaseoutStart) * FED.saltPhaseoutRate);
+  // 2027 (Rev. Proc. 2026-35). Confirmed from IRS coverage: standard deduction ($16,600 / $33,200) and the
+  // 10% bracket tops ($12,800 / $25,600). Other thresholds are computed with the same inflation factor and
+  // IRS rounding (down to $25 single, $50 joint). VERIFY against the Rev. Proc. table. SALT cap and
+  // phase-down start rise 1% a year by statute.
+  const FED_2027 = Object.assign({}, FED, {
+    std: { single: 16600, mfj: 33200 },
+    brackets: {
+      single: [[12800, 0.10], [52025, 0.12], [109100, 0.22], [208275, 0.24], [264475, 0.32], [661250, 0.35], [Infinity, 0.37]],
+      mfj: [[25600, 0.10], [104050, 0.12], [218200, 0.22], [416550, 0.24], [528950, 0.32], [793450, 0.35], [Infinity, 0.37]],
+    },
+    bracketsEstimated: true,
+    saltCap: 40804, saltPhaseoutStart: 510050,
+  });
+  const FED_BY_YEAR = { 2026: FED, 2027: FED_2027 };
+  const fedFor = (year) => FED_BY_YEAR[year] || FED;
+
+  function saltCap(magi, year) {
+    const F = fedFor(year);
+    return Math.max(F.saltFloor, F.saltCap - Math.max(0, magi - F.saltPhaseoutStart) * F.saltPhaseoutRate);
   }
 
   // CA 2026: standard deduction ($5,900 / $11,800) and the 1% bracket top ($11,456) are published by FTB
@@ -125,8 +142,11 @@
    *  stateEstPaid: state estimated payments already made
    *  priorYearTax: last year's total federal tax (Form 1040 line 24)
    *  priorYearAgiOver150k: boolean
+   *  year: 2026 (default) or 2027. 2027 swaps federal tables; state tables stay at 2026 levels.
    */
   function compute(i) {
+    const year = FED_BY_YEAR[i.year] ? +i.year : YEAR;
+    const FED = fedFor(year);
     const status = i.status === 'mfj' ? 'mfj' : 'single';
     const n = (v) => (Number.isFinite(+v) ? +v : 0);
 
@@ -143,7 +163,7 @@
       (status === 'mfj' ? n(i.spouseStateWithheld) : 0);
     const sdi = i.state === 'CA' ? wages * CA.sdiRate : 0;
     const saltPaid = stateWithheld + n(i.stateEstPaid) + sdi + n(i.propertyTax);
-    const saltAllowed = Math.min(saltPaid, saltCap(agi));
+    const saltAllowed = Math.min(saltPaid, saltCap(agi, year));
     const itemized = saltAllowed + n(i.otherItemized);
     const useItemized = itemized > FED.std[status];
     const fedDeduction = useItemized ? itemized : FED.std[status];
@@ -178,7 +198,7 @@
     const fedMarginal = marginalRate(fedTaxable, FED.brackets[status]);
 
     return {
-      year: YEAR,
+      year,
       status,
       wages, agi,
       federal: {
@@ -211,7 +231,7 @@
     };
   }
 
-  const api = { YEAR, FED, saltCap, CA, NY, NYC, STATES, bracketTax, marginalRate, stateTax, rsuFederalWithholding, compute };
+  const api = { YEAR, FED, FED_2027, fedFor, saltCap, CA, NY, NYC, STATES, bracketTax, marginalRate, stateTax, rsuFederalWithholding, compute };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TrueUp = api;
 })(typeof self !== 'undefined' ? self : this);
