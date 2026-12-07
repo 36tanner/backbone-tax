@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
+  # Also run when the smoke test itself changes, so edits are proven against production before merge.
+  pull_request:
+    paths:
+      - .github/workflows/smoke.yml
+      - test/e2e.mjs
 
 permissions:
   contents: read
@@ -48,7 +53,7 @@ jobs:
         run: node test/e2e.mjs
 
       - name: Open or update failure issue
-        if: ${{ failure() }}
+        if: ${{ failure() && github.event_name != 'pull_request' }}
         uses: actions/github-script@v7
         with:
           script: |
