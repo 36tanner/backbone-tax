@@ -62,7 +62,7 @@
         body: JSON.stringify({ email, state: $('state').value, status: $('status').value, salary: parseMoney($('salary').value), vests: vests(), website: $('website').value }),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok && data.ok) { status.textContent = `Done. ${data.count} reminder${data.count === 1 ? '' : 's'} scheduled; check your inbox for a confirmation.`; }
+      if (res.ok && data.ok) { status.textContent = `Almost done: we sent a confirmation link to ${email}. Click it to start your ${data.count} reminder${data.count === 1 ? '' : 's'}.`; }
       else { status.textContent = data.error || 'Something went wrong. Please try again.'; status.classList.add('err'); }
     } catch (err) { status.textContent = 'Network error. Please try again.'; status.classList.add('err'); }
     btn.disabled = false;

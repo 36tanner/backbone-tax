@@ -25,6 +25,7 @@ export default async function handler(req, res) {
         const r = await get(b.pathname, { access: 'private', useCache: false });
         if (!r || r.statusCode !== 200) continue;
         const rec = JSON.parse(await new Response(r.stream).text());
+        if (rec.confirmed === false) continue; // double opt-in: never email an unconfirmed address
         const due = rec.vests.filter((v) => !v.sent && v.date >= todayStr && v.date <= horizon);
         if (!due.length) continue;
         const id = b.pathname.slice('reminders/'.length, -'.json'.length);
