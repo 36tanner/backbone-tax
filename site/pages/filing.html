@@ -1,0 +1,72 @@
+<!--
+title: Fix your RSU and ESPP cost basis | Backbone
+description: Brokers often report $0 basis on RSU sales and the discounted price on ESPP sales, so the income gets taxed twice. Find your correct basis and exactly what to enter on your return.
+path: /filing
+nav: filing
+-->
+<main>
+  <section class="hero">
+    <div class="container">
+      <p class="eyebrow">Filing guide · 2026 returns</p>
+      <h1>Don't pay tax twice on shares you sold</h1>
+      <p class="lede">When you sell RSU or ESPP shares, your broker's 1099-B often shows a cost basis of $0 or the discounted price. That income was already taxed on your W-2, so entering the form as-is taxes it again. Enter each sale to get your correct basis and exactly what to type into your tax software.</p>
+      <ul class="facts">
+        <li>RSU sales, including sell-to-cover</li>
+        <li>Qualifying and disqualifying ESPP sales</li>
+        <li>Form 8949 lines, ready to enter</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="container">
+    <div class="calc">
+      <div>
+        <div id="lots"></div>
+        <div class="lot-actions">
+          <button class="btn secondary" type="button" id="addRsu">Add an RSU sale</button>
+          <button class="btn secondary" type="button" id="addEspp">Add an ESPP sale</button>
+        </div>
+        <details class="disclose">
+          <summary>Where do I find these numbers?</summary>
+          <div class="body">
+            <p><b>Proceeds, dates and reported basis</b> are on your 1099-B (boxes 1d, 1b, 1c and 1e). One row per sale.</p>
+            <p><b>Value at vest</b> (RSUs) and the <b>offering and purchase details</b> (ESPP) are on your broker's “supplemental information” statement, released alongside the 1099-B. ESPP purchase details are also on Form 3922.</p>
+          </div>
+        </details>
+      </div>
+
+      <aside class="results">
+        <section class="panel result" id="summary" aria-live="polite">
+          <p class="result-label">Tax you'd overpay</p>
+          <p class="result-empty">Add a sale to see whether your 1099-B needs a correction.</p>
+        </section>
+        <section class="panel signup">
+          <h3>Filing season reminder</h3>
+          <p>We'll email you when 1099-Bs come out in February with a checklist. Nothing else.</p>
+          <form id="signup" novalidate>
+            <label class="hp" for="website">Leave this empty</label>
+            <input class="hp" id="website" name="website" tabindex="-1" autocomplete="off">
+            <input class="input" type="email" id="email" name="email" placeholder="you@company.com" autocomplete="email" aria-label="Email address" required>
+            <button class="btn" type="submit">Remind me</button>
+          </form>
+          <p class="status" id="signupStatus" role="status"></p>
+        </section>
+      </aside>
+    </div>
+
+    <section class="prose" id="steps">
+      <h2>Entering the correction in your tax software</h2>
+      <p>The fix is the same in every program: enter the 1099-B exactly as printed, then tell the software the basis is wrong and give it the correct number. Menu wording changes every year, so look for these steps.</p>
+      <ol class="steps">
+        <li><b>Enter the 1099-B as it appears,</b> or import it from your broker.</li>
+        <li><b>Find the sale</b> in the list of transactions and choose to edit it.</li>
+        <li><b>Mark the cost basis as incorrect or missing.</b> TurboTax asks whether you need to adjust your cost basis; FreeTaxUSA and H&amp;R Block have an adjusted or corrected basis field.</li>
+        <li><b>Enter the corrected basis</b> shown for that sale above. The software adds code B and the adjustment to Form 8949 for you.</li>
+        <li><b>For ESPP sales, use the ESPP interview if offered</b> and check that the ordinary income isn't counted twice: it's normally already in your W-2 wages.</li>
+      </ol>
+      <p class="small muted">Planning estimate, not tax advice. Federal tax savings are approximate and ignore state tax, the 3.8% net investment income tax and wash sales.</p>
+    </section>
+  </div>
+</main>
+<script src="/assets/basis.js"></script>
+<script src="/assets/filing.js"></script>

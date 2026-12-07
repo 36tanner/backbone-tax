@@ -1,0 +1,54 @@
+<!--
+title: How we check our math | Backbone
+description: Nine free RSU tax calculators gave answers from $11,988 to $33,904 for the same person. The correct answer was $9,045. Our test cases, sources and known limits.
+path: /accuracy
+nav: accuracy
+-->
+<main class="container narrow prose">
+  <p class="eyebrow">Accuracy</p>
+  <h1>How we check our math</h1>
+  <p class="lede">We ran one ordinary situation through 13 free RSU and tax calculators. The nine that gave an answer disagreed by more than $21,000, and none of them were right.</p>
+
+  <div class="stat-row">
+    <div><p class="k">Lowest answer from a free tool</p><p class="v">$11,988</p></div>
+    <div><p class="k">Highest answer from a free tool</p><p class="v">$33,904</p></div>
+    <div><p class="k">Correct federal balance</p><p class="v">$9,045</p></div>
+  </div>
+  <p class="small muted">Single filer in California, $200,000 salary plus $150,000 in RSUs, default withholding. Tools run on December 7, 2026.</p>
+
+  <h2>Why the answers were wrong</h2>
+  <p>Three mistakes explain almost all of the spread:</p>
+  <ul>
+    <li><b>Assuming the standard deduction.</b> At this income a Californian pays over $35,000 in state income tax and SDI. Itemizing beats the $16,100 standard deduction by about $19,600.</li>
+    <li><b>Counting the 0.9% Additional Medicare tax without crediting what the employer already withheld for it.</b></li>
+    <li><b>Netting federal and state into one number, or ignoring state.</b> This person owes the IRS and gets a California refund. Those are separate checks.</li>
+  </ul>
+  <p>Overstated answers cost real money in December. For this person the payment that avoids an underpayment penalty is about $1,000, or nothing if last year's tax was low enough. Tools that suggested a January payment said $14,000 to $39,000.</p>
+
+  <h2>Our test cases</h2>
+  <p>The “Backbone” column is produced by running the live calculator code each time the site is built, not typed by hand.</p>
+  <div class="table-wrap">
+    <table class="cases">
+      <thead><tr><th>Situation</th><th>Correct answer</th><th>Backbone</th><th>Result</th></tr></thead>
+      <tbody>
+{{cases}}
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Sources</h2>
+  <ul>
+    <li>Federal brackets and standard deduction: IRS Rev. Proc. 2025-32. State and local tax deduction cap: $40,400 for 2026, reduced above $505,000 of income.</li>
+    <li>California: 2026 standard deduction and first bracket from the Franchise Tax Board. The remaining 2026 brackets are estimated by indexing until FTB publishes them in late December. SDI is 1.3% of all wages.</li>
+    <li>New York: 2025 tables until 2026 tables are published.</li>
+  </ul>
+
+  <h2>What we don't handle yet</h2>
+  <ul>
+    <li>Long-term capital gain rates, AMT, and the limit on itemized deductions in the 37% bracket.</li>
+    <li>New York's high-income tax benefit recapture.</li>
+    <li>Moving between states during the year, or more than one employer.</li>
+    <li>States other than California and New York.</li>
+  </ul>
+  <p>Found a case we get wrong? Email <a href="mailto:tanner@usebackbone.one">tanner@usebackbone.one</a> and we'll add it here.</p>
+</main>

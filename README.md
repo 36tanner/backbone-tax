@@ -1,0 +1,30 @@
+# Backbone
+
+Tax tools for people paid in equity (RSUs, ESPP). Live at https://usebackbone.one.
+
+- **Year-end check** (`/`): projects the full-year federal and state return from a pay stub and says what to pay before January 15.
+- **Filing guide** (`/filing`): corrects RSU and ESPP cost basis from a 1099-B and produces the Form 8949 lines.
+- **Accuracy** (`/accuracy`): published test cases, generated from the engine at build time.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `tax.js` | Year-end tax engine (pure functions, browser + Node) |
+| `basis.js` | Cost-basis engine for RSU/ESPP sales |
+| `site/pages/` | Page bodies with a front-matter comment (title, description, path, nav) |
+| `site/partials/` | Shared head, header and footer |
+| `site/assets/` | Styles, page scripts, icons |
+| `scripts/build.js` | Builds `public/` (the deployed output) |
+| `scripts/cases.js` | Test cases shown on the accuracy page |
+| `api/` | Vercel functions: email signup and anonymous demand tracking (Vercel Blob) |
+
+## Commands
+
+```sh
+npm install
+node test.js && node test-basis.js   # engine tests
+node scripts/build.js                # writes public/
+```
+
+Vercel serves `public/` (see `vercel.json`) and the functions in `api/`. Signups and events are stored in the private Blob store `usebackbone-signups`.
