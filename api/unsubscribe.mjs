@@ -3,7 +3,7 @@ import { get, del } from '@vercel/blob';
 
 const page = (msg) => `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Backbone</title>
 <body style="font:16px/1.5 system-ui,sans-serif;max-width:480px;margin:80px auto;padding:0 16px;color:#15171a;background:#fafaf7">
-<p>${msg}</p><p><a href="/" style="color:#0f5c4a">Back to Backbone</a></p></body>`;
+<p>${msg}</p><p><a href="/" style="color:#004225">Back to Backbone</a></p></body>`;
 
 export default async function handler(req, res) {
   const id = String(req.query.id || '');
