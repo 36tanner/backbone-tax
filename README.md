@@ -5,7 +5,7 @@ Tax tools for people paid in equity (RSUs, ESPP). Live at https://usebackbone.on
 - **Year-end check** (`/`): projects the full-year federal and state return from a pay stub and says what to pay before January 15.
 - **Filing guide** (`/filing`): corrects RSU and ESPP cost basis from a 1099-B and produces the Form 8949 lines.
 - **2027 W-4 planner** (`/w4`), **ESPP sell-or-hold** (`/espp`), **RSU state split after a move** (`/moved`), **excess Social Security** (`/social-security`).
-- **Full report** (`/report`): printable CPA-ready report built in the browser from the year-end check and filing guide. Sold through a Stripe Payment Link once `REPORT_CHECKOUT_URL` in `site/assets/app.js` is set.
+- **Full report** (`/report`): printable CPA-ready report built in the browser from the year-end check and filing guide. **Not for sale.** Payments are off behind `PAYMENTS_ENABLED` in `site/assets/config.js` (default `false`); the $49 button is a demand test that logs an anonymous click (time, page, referring site) and offers an optional email.
 - **Vest reminders** (`/reminders`): saves a vest schedule; a daily cron emails a week before each vest.
 - **CPA match** (year-end result, `/pros`): lead capture for referrals.
 - **Company pages** (`/rsu/<slug>`): generated from `scripts/companies.js`.
@@ -37,6 +37,7 @@ node test/stub.test.mjs              # pay-stub PDFs -> parser
 node test/ocr.test.mjs               # pay-stub images -> OCR -> parser
 node test/make-stubs.js              # regenerate sample stubs (needs Playwright)
 node scripts/build.js                # writes public/
+node --env-file=.env.local scripts/report-stats.mjs [--days 7]   # report demand counts (after: vercel env pull .env.local)
 ```
 
 Pay stubs are read entirely in the browser: digital PDFs through pdf.js, photos and scans through Tesseract OCR. Both are self-hosted under `public/assets/vendor/`, so no file or text leaves the device.

@@ -11,9 +11,9 @@
     'stateEstPaid', 'propertyTax', 'otherItemized', 'priorYearTax', 'priorYearAgiOver150k',
   ];
   const STORAGE_KEY = 'backbone.trueup.v1';
-  // Paste a Stripe Payment Link here (success URL: https://usebackbone.one/report) to start selling the
-  // report. While empty, the button collects emails instead.
-  const REPORT_CHECKOUT_URL = '';
+  // Payments are controlled only by site/assets/config.js (PAYMENTS_ENABLED, default false).
+  const CONFIG = window.BACKBONE_CONFIG || {};
+  const CHECKOUT_URL = CONFIG.PAYMENTS_ENABLED === true && CONFIG.REPORT_CHECKOUT_URL ? CONFIG.REPORT_CHECKOUT_URL : '';
   const STATE_NAMES = { CA: 'California', NY: 'New York', NYC: 'New York + NYC', NJ: 'New Jersey', MA: 'Massachusetts', IL: 'Illinois', none: '' };
 
   const parseMoney = (v) => {
@@ -160,7 +160,6 @@
     html += '<div class="result-actions"><button class="btn secondary" type="button" id="printBtn">Save as PDF</button>' +
       '<a class="btn secondary" href="/w4">Fix my 2027 withholding</a></div>';
 
-    lastBucket = oweBucket(owe);
     html += reportOfferHtml();
     const complex = owe >= 20000 || r.agi >= 500000;
     if (complex) html += matchHtml(v.state, r.agi);
@@ -221,18 +220,21 @@
   // ---------- Full-report interest (demand test before the paid report exists) ----------
 
   let reportState = 'closed'; // closed | open | done
-  let lastBucket = '';
 
-  function oweBucket(owe) {
-    if (owe < 100) return 'none';
-    if (owe < 5000) return 'under-5k';
-    if (owe < 20000) return '5k-20k';
-    return 'over-20k';
+  // Where the visitor came from, as a bare hostname (or a utm_source tag). Never the full URL.
+  function referrerSource() {
+    try {
+      const utm = new URLSearchParams(location.search).get('utm_source');
+      if (utm) return utm.toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 40) || 'direct';
+      if (!document.referrer) return 'direct';
+      const host = new URL(document.referrer).hostname.replace(/^www\./, '');
+      return host && host !== location.hostname.replace(/^www\./, '') ? host.slice(0, 60) : 'direct';
+    } catch (e) { return 'direct'; }
   }
 
   function track(event) {
-    // Anonymous: event name and balance range only. Never inputs or identity.
-    const body = JSON.stringify({ event, bucket: lastBucket });
+    // Anonymous: event name, page path and referring site only. Never inputs, email or identity.
+    const body = JSON.stringify({ event, page: location.pathname, source: referrerSource() });
     try {
       if (navigator.sendBeacon) navigator.sendBeacon('/api/track', new Blob([body], { type: 'application/json' }));
       else fetch('/api/track', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true });
@@ -248,18 +250,19 @@
       '</ul>';
     let action;
     if (reportState === 'done') {
-      action = '<p class="report-done">Thanks. We\'ll email you as soon as the report is ready.</p>';
+      action = '<p class="report-done">Thanks. I\'ll email you when the report is ready.</p>';
     } else if (reportState === 'open') {
-      action = '<form id="reportForm" class="report-form" novalidate>' +
-        '<input class="input" type="email" id="reportEmail" placeholder="you@company.com" autocomplete="email" aria-label="Email address" required>' +
-        '<button class="btn" type="submit">Notify me</button></form>' +
-        '<p class="report-note" id="reportStatus" role="status">The report isn\'t available yet. Leave your email and we\'ll tell you when it is.</p>';
+      action = '<p class="report-note" id="reportStatus" role="status">The paid report isn\'t available yet. Leave your email and I\'ll tell you when it is.</p>' +
+        '<form id="reportForm" class="report-form" novalidate>' +
+        '<input class="input" type="email" id="reportEmail" placeholder="you@company.com (optional)" autocomplete="email" aria-label="Email address (optional)">' +
+        '<button class="btn" type="submit">Notify me</button></form>';
+    } else if (CHECKOUT_URL) {
+      action = `<a class="btn" id="reportBuy" href="${esc(CHECKOUT_URL)}">Get the full report · $49</a>`;
     } else {
-      action = REPORT_CHECKOUT_URL
-        ? `<a class="btn" id="reportBuy" href="${esc(REPORT_CHECKOUT_URL)}">Get the full report · $49</a>`
-        : '<button class="btn" type="button" id="reportBtn">Get the full report · $49</button>';
+      action = '<button class="btn" type="button" id="reportBtn">Get the full report · $49</button>';
     }
-    return `<section class="report"><h3>Want the complete picture?</h3>${items}${action}</section>`;
+    const heading = CHECKOUT_URL ? 'Want the complete picture?' : 'Coming soon: the complete picture';
+    return `<section class="report"><h3>${heading}</h3>${items}${action}</section>`;
   }
 
   function wireReportOffer() {
@@ -284,6 +287,12 @@
     const email = $('reportEmail').value.trim();
     const status = $('reportStatus');
     const btn = e.currentTarget.querySelector('button');
+    if (!email) {
+      // Email is optional: the click was already counted.
+      status.textContent = 'No problem. Thanks for letting me know you\'re interested.';
+      status.classList.remove('err');
+      return;
+    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
       status.textContent = 'Enter a valid email address.';
       status.classList.add('err');
@@ -296,7 +305,7 @@
       const res = await fetch('/api/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, state: $('state').value, source: 'report-' + lastBucket, website: '' }),
+        body: JSON.stringify({ email, state: $('state').value, source: 'report', website: '' }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok) {
