@@ -1,0 +1,71 @@
+<!--
+title: ESPP: sell now or hold for a qualifying sale? | Backbone
+description: Compare selling ESPP shares today with holding for a qualifying disposition. See the tax difference and how far the stock can fall before holding stops paying off.
+path: /espp
+nav: tools
+-->
+<main>
+  <section class="hero">
+    <div class="container">
+      <p class="eyebrow">ESPP calculator</p>
+      <h1>Sell your ESPP shares now, or hold?</h1>
+      <p class="lede">Holding until a qualifying sale moves part of your gain from ordinary income to long-term capital gains. It also means holding one stock longer. This shows the tax you'd save and how far the price can drop before holding stops being worth it.</p>
+      <ul class="facts">
+        <li>Disqualifying vs qualifying</li>
+        <li>Break-even price</li>
+        <li>Runs in your browser</li>
+      </ul>
+    </div>
+  </section>
+  <div class="container">
+    <div class="calc">
+      <form class="panel" id="tool" data-tool="espp" autocomplete="off" novalidate>
+        <section class="step">
+          <div class="step-head"><span class="step-num">01</span><h2 class="step-title">The purchase</h2></div>
+          <p class="step-desc">From Form 3922 or your broker's ESPP purchase details.</p>
+          <div class="fields">
+            <div class="field"><label for="offerDate">Offering (grant) date</label><input class="input" type="date" id="offerDate"></div>
+            <div class="field"><label for="purchaseDate">Purchase date</label><input class="input" type="date" id="purchaseDate"></div>
+            <div class="field"><label for="offerFmv">Price on offering date</label><div class="money"><input class="input" id="offerFmv" inputmode="decimal" placeholder="100.00"></div></div>
+            <div class="field"><label for="purchaseFmv">Price on purchase date</label><div class="money"><input class="input" id="purchaseFmv" inputmode="decimal" placeholder="150.00"></div></div>
+            <div class="field"><label for="pricePaid">Price you paid per share</label><div class="money"><input class="input" id="pricePaid" inputmode="decimal" placeholder="85.00"></div></div>
+            <div class="field"><label for="shares">Shares</label><input class="input" id="shares" inputmode="decimal" placeholder="100"></div>
+            <div class="field"><label for="discount">Plan discount</label>
+              <select class="select" id="discount"><option value="0.15">15%</option><option value="0.10">10%</option><option value="0.05">5%</option></select></div>
+          </div>
+        </section>
+        <section class="step">
+          <div class="step-head"><span class="step-num">02</span><h2 class="step-title">Today and later</h2></div>
+          <div class="fields">
+            <div class="field"><label for="priceNow">Price today</label><div class="money"><input class="input" id="priceNow" inputmode="decimal" placeholder="160.00"></div></div>
+            <div class="field"><label for="priceLater">Your guess on the qualifying date <span class="opt">(optional)</span></label><div class="money"><input class="input" id="priceLater" inputmode="decimal" placeholder="Same as today"></div></div>
+          </div>
+        </section>
+        <section class="step">
+          <div class="step-head"><span class="step-num">03</span><h2 class="step-title">Your tax rates</h2></div>
+          <div class="fields">
+            <div class="field"><label for="fedRate">Top federal bracket</label>
+              <select class="select" id="fedRate"><option value="0.22">22%</option><option value="0.24">24%</option><option value="0.32" selected>32%</option><option value="0.35">35%</option><option value="0.37">37%</option></select></div>
+            <div class="field"><label for="stateRate">Top state rate</label>
+              <select class="select" id="stateRate"><option value="0">None</option><option value="0.0495">4.95% (IL)</option><option value="0.05">5% (MA)</option><option value="0.0637">6.37% (NJ)</option><option value="0.0685">6.85% (NY)</option><option value="0.093" selected>9.3% (CA)</option><option value="0.103">10.3% (CA)</option><option value="0.113">11.3% (CA)</option></select></div>
+            <div class="field full"><label class="check"><input type="checkbox" id="niit" checked> Income over $200,000 single / $250,000 joint (3.8% net investment income tax)</label></div>
+          </div>
+        </section>
+      </form>
+      <aside class="results">
+        <section class="panel result" id="out" aria-live="polite">
+          <p class="result-label">Sell now or hold</p>
+          <p class="result-empty">Enter your purchase details and today's price.</p>
+        </section>
+        <a class="side-link" href="/filing">Already sold? Fix your cost basis</a>
+      </aside>
+    </div>
+    <section class="prose">
+      <h2>The rules in one paragraph</h2>
+      <p>A sale is <b>qualifying</b> if it's more than two years after the offering date and more than one year after the purchase date. Then the ordinary income is the smaller of your actual gain or the discount measured at the offering-date price, and the rest is long-term capital gain. Sell earlier and it's <b>disqualifying</b>: the whole spread at purchase is ordinary income, even if the stock has since fallen.</p>
+      <p class="small muted">Planning estimate, not tax or investment advice. Treats capital losses as fully deductible at the same rate and ignores the $3,000 loss limit and wash sales.</p>
+    </section>
+  </div>
+</main>
+<script src="/assets/tools.js"></script>
+<script src="/assets/tools-app.js"></script>

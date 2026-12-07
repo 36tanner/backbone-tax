@@ -11,7 +11,10 @@
     'stateEstPaid', 'propertyTax', 'otherItemized', 'priorYearTax', 'priorYearAgiOver150k',
   ];
   const STORAGE_KEY = 'backbone.trueup.v1';
-  const STATE_NAMES = { CA: 'California', NY: 'New York', NYC: 'New York + NYC', none: '' };
+  // Paste a Stripe Payment Link here (success URL: https://usebackbone.one/report) to start selling the
+  // report. While empty, the button collects emails instead.
+  const REPORT_CHECKOUT_URL = '';
+  const STATE_NAMES = { CA: 'California', NY: 'New York', NYC: 'New York + NYC', NJ: 'New Jersey', MA: 'Massachusetts', IL: 'Illinois', none: '' };
 
   const parseMoney = (v) => {
     const x = parseFloat(String(v).replace(/[^0-9.]/g, ''));
@@ -159,6 +162,8 @@
 
     lastBucket = oweBucket(owe);
     html += reportOfferHtml();
+    const complex = owe >= 20000 || r.agi >= 500000;
+    if (complex) html += matchHtml(v.state, r.agi);
 
     $('out').innerHTML = html;
     $('out').querySelector('details.math').addEventListener('toggle', (e) => { mathOpen = e.currentTarget.open; });
@@ -167,6 +172,50 @@
       window.print();
     });
     wireReportOffer();
+    wireMatch();
+  }
+
+  // ---------- CPA match (only for complicated situations) ----------
+
+  let matchState = 'closed'; // closed | open | done
+  let matchCtx = { state: '', income: '' };
+
+  function incomeBucket(agi) {
+    if (agi < 250000) return 'under-250k';
+    if (agi < 500000) return '250k-500k';
+    if (agi < 1000000) return '500k-1m';
+    return 'over-1m';
+  }
+
+  function matchHtml(state, agi) {
+    matchCtx = { state, income: incomeBucket(agi) };
+    let body;
+    if (matchState === 'done') {
+      body = '<p class="report-done">Thanks. We\'ll email you an introduction within two business days.</p>';
+    } else if (matchState === 'open') {
+      body = '<form id="matchForm" data-lead="client" data-source="year-end" novalidate>' +
+        '<input class="hp" data-key="website" tabindex="-1" autocomplete="off" aria-hidden="true">' +
+        `<input type="hidden" data-key="state" value="${esc(matchCtx.state)}"><input type="hidden" data-key="income" value="${matchCtx.income}">` +
+        '<div class="fields">' +
+        '<div class="field"><label for="mName">Name</label><input class="input" id="mName" data-key="name" autocomplete="name"></div>' +
+        '<div class="field"><label for="mEmail">Email</label><input class="input" type="email" id="mEmail" data-key="email" autocomplete="email"></div>' +
+        '<div class="field full"><label for="mSit">What\'s going on? <span class="opt">(optional)</span></label><textarea class="input" id="mSit" data-key="situation" rows="3" placeholder="RSUs at a public company, sold ESPP shares, moved from CA in June…"></textarea></div>' +
+        '</div><button class="btn" type="submit">Request an introduction</button><p class="status report-note" role="status">Free to ask. We send your name, email and this note to one CPA who handles equity pay in your state. Nothing else from the calculator is shared.</p></form>';
+    } else {
+      body = '<button class="btn secondary" type="button" id="matchBtn">Find a CPA who does equity pay</button>';
+    }
+    return '<section class="match"><h3>This is the kind of year a CPA pays for themselves</h3>' +
+      '<p>Large RSU income, state rules and estimated payments are where mistakes get expensive.</p>' + body + '</section>';
+  }
+
+  function wireMatch() {
+    const btn = $('matchBtn');
+    if (btn) btn.addEventListener('click', () => { matchState = 'open'; render(); const n = $('mName'); if (n) n.focus(); });
+    const f = $('matchForm');
+    if (f && window.BackboneLead) {
+      BackboneLead.wire(f);
+      f.addEventListener('lead:done', () => { matchState = 'done'; });
+    }
   }
 
   // ---------- Full-report interest (demand test before the paid report exists) ----------
@@ -206,7 +255,9 @@
         '<button class="btn" type="submit">Notify me</button></form>' +
         '<p class="report-note" id="reportStatus" role="status">The report isn\'t available yet. Leave your email and we\'ll tell you when it is.</p>';
     } else {
-      action = '<button class="btn" type="button" id="reportBtn">Get the full report · $49</button>';
+      action = REPORT_CHECKOUT_URL
+        ? `<a class="btn" id="reportBuy" href="${esc(REPORT_CHECKOUT_URL)}">Get the full report · $49</a>`
+        : '<button class="btn" type="button" id="reportBtn">Get the full report · $49</button>';
     }
     return `<section class="report"><h3>Want the complete picture?</h3>${items}${action}</section>`;
   }
@@ -222,6 +273,8 @@
         if (input) input.focus();
       });
     }
+    const buy = $('reportBuy');
+    if (buy) buy.addEventListener('click', () => track('report_click'));
     const form = $('reportForm');
     if (form) form.addEventListener('submit', onReportSignup);
   }

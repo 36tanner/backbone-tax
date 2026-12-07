@@ -77,7 +77,7 @@
   const ROWS = {
     fedTaxable: { re: /(federal|fed|fit|fwt)\.?\s*(taxable|tax\s*able)(\s*(wages|gross|earnings|income))?|taxable\s*wages?\s*[-–(]?\s*(federal|fed)/i },
     fedTax: { re: /federal\s*(income\s*)?(tax|withholding)|fed(eral)?\s*inc(ome)?\.?\s*tax|\bfed(eral)?\.?\s*(withholding|w\/?h|wh|tax)\b|\bfitw?\b|\bfwt\b/i, not: /taxable|medicare|social|oasdi|fica/i },
-    stateTax: { re: /\b(ca|ny|nys|state)\b[^a-z]{0,3}(income\s*)?(tax|withholding|w\/?h|wh)\b|\bsit(w)?\b|california\s*(state\s*)?(income\s*)?tax|new\s*york\s*(state\s*)?(income\s*)?tax/i, not: /taxable|sdi|disability|unemploy|sui|pfl|family\s*leave|city|local|nyc/i },
+    stateTax: { re: /\b(ca|ny|nys|nj|ma|il|state)\b[^a-z]{0,3}(income\s*)?(tax|withholding|w\/?h|wh)\b|\bsit(w)?\b|california\s*(state\s*)?(income\s*)?tax|(new\s*york|new\s*jersey|massachusetts|illinois)\s*(state\s*)?(income\s*)?tax/i, not: /taxable|sdi|disability|unemploy|sui|pfl|family\s*leave|city|local|nyc/i },
     cityTax: { re: /\b(nyc|new\s*york\s*city|city)\b.*\b(tax|withholding|w\/?h|wh)\b/i, not: /taxable/i },
     rsu: { re: /\b(rsu|gsu|psu|restricted\s*stock|stock\s*(award|vest|units?|income|comp))/i, not: /offset|refund|tax/i },
     bonus: { re: /\bbonus\b/i, not: /offset|tax/i },
@@ -144,7 +144,10 @@
 
     const state = /\bNYC\b|New York City/i.test(all) && found.cityTax ? 'NYC'
       : /\b(CA|California)\b/.test(all) && found.stateTax ? 'CA'
-      : /\b(NY|NYS|New York)\b/.test(all) && found.stateTax ? 'NY' : null;
+      : /\b(NY|NYS|New York)\b/.test(all) && found.stateTax ? 'NY'
+      : /\b(NJ|New Jersey)\b/.test(all) && found.stateTax ? 'NJ'
+      : /\b(MA|Massachusetts)\b/.test(all) && found.stateTax ? 'MA'
+      : /\b(IL|Illinois)\b/.test(all) && found.stateTax ? 'IL' : null;
 
     const stateYtd = found.stateTax ? found.stateTax.ytd + (state === 'NYC' && found.cityTax ? found.cityTax.ytd : 0) : null;
     const stateCur = found.stateTax && found.stateTax.current !== null

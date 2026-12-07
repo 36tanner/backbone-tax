@@ -1,1 +1,5 @@
-{ "cleanUrls": true, "outputDirectory": "public" }
+{
+  "cleanUrls": true,
+  "outputDirectory": "public",
+  "crons": [{ "path": "/api/cron-reminders", "schedule": "0 15 * * *" }]
+}

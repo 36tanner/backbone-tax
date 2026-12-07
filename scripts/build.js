@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const TrueUp = require('../tax.js');
 const { CASES } = require('./cases.js');
+const { COMPANIES } = require('./companies.js');
 
 const root = path.join(__dirname, '..');
 const site = path.join(root, 'site');
@@ -50,6 +51,46 @@ function casesTable() {
   }).join('\n');
 }
 
+function companyPage(c) {
+  const usd = (x) => '$' + Math.round(x).toLocaleString('en-US');
+  const scenarios = [[150000, 100000], [200000, 200000], [250000, 400000]];
+  const rows = scenarios.map(([salary, rsu]) => {
+    const r = TrueUp.compute({ status: 'single', state: c.state, ytdWages: salary + rsu, ytdSupplemental: rsu });
+    const gap = TrueUp.rsuShortfall({ status: 'single', state: c.state, salary, rsu }).total;
+    return `<tr><td>${usd(salary)} salary + ${usd(rsu)} RSUs</td><td>${Math.round(r.federal.marginal * 100)}%</td><td>${usd(gap)}</td></tr>`;
+  }).join('');
+  return `<main>
+  <section class="hero"><div class="container">
+    <p class="eyebrow">${c.name} RSUs</p>
+    <h1>${c.name} RSU taxes: why 22% often isn't enough</h1>
+    <p class="lede">When your ${c.name} RSUs vest, the value is taxed as wages and your employer withholds a flat 22% federal by selling some shares. If your bracket is higher, the difference comes due in April.</p>
+  </div></section>
+  <div class="container"><section class="prose">
+    <h2>How ${c.name} vesting usually works</h2>
+    <p>${c.schedule} Your actual dates and share counts are in your equity portal; check there before planning around them.</p>
+    <p>${c.angle}</p>
+    <h2>What gets withheld</h2>
+    <ul>
+      <li><b>Federal:</b> 22% on vests, rising to 37% once your supplemental wages (RSUs plus bonuses) pass $1 million in a year.</li>
+      <li><b>Social Security and Medicare:</b> 6.2% until wages reach $184,500, then 1.45% Medicare (plus 0.9% over $200,000).</li>
+      <li><b>State:</b> ${c.stateNote}</li>
+    </ul>
+    <h2>How much you might owe</h2>
+    <p>Estimated April balance from RSU under-withholding alone, single filer${c.state === 'none' ? ' in Washington' : ' in California'}, 2026 rates:</p>
+    <div class="r-scroll"><table class="r-table"><thead><tr><th>Income</th><th>Top federal rate</th><th>Left unpaid on RSUs</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="small muted">Assumes your salary withholding is about right and the shares are withheld at the standard rates. Your number depends on your paycheck withholding, spouse income and deductions.</p>
+    <h2>What to do about it</h2>
+    <ol class="steps">
+      <li><b>This year:</b> run the <a href="/">year-end check</a> with your latest pay stub to see your real balance and whether a payment before January 15 avoids a penalty.</li>
+      <li><b>Next year:</b> use the <a href="/w4">2027 W-4 planner</a> to set extra withholding once, or elect a higher RSU withholding rate if your plan allows it.</li>
+      <li><b>Every vest:</b> get a <a href="/reminders">reminder</a> a week before with the amount to set aside.</li>
+      <li><b>Selling shares:</b> your 1099-B often shows the wrong cost basis. The <a href="/filing">filing guide</a> shows the fix so you don't pay tax twice.</li>
+    </ol>
+    <p class="small muted">Backbone is independent and not affiliated with ${c.name}. Vesting descriptions are based on commonly reported schedules and may not match your grant. Company names are trademarks of their owners.</p>
+  </section></div>
+</main>`;
+}
+
 function build() {
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(path.join(out, 'assets'), { recursive: true });
@@ -60,6 +101,7 @@ function build() {
   fs.copyFileSync(path.join(root, 'tax.js'), path.join(out, 'assets', 'tax.js'));
   fs.copyFileSync(path.join(root, 'basis.js'), path.join(out, 'assets', 'basis.js'));
   fs.copyFileSync(path.join(root, 'w4.js'), path.join(out, 'assets', 'w4.js'));
+  fs.copyFileSync(path.join(root, 'tools.js'), path.join(out, 'assets', 'tools.js'));
   fs.copyFileSync(path.join(root, 'stub-parse.js'), path.join(out, 'assets', 'stub-parse.js'));
   // pdf.js (self-hosted so pay stubs are read without any third-party request)
   fs.mkdirSync(path.join(out, 'assets', 'vendor'), { recursive: true });
@@ -79,22 +121,50 @@ function build() {
   const header = read(path.join(site, 'partials', 'header.html'));
   const footer = read(path.join(site, 'partials', 'footer.html'));
 
-  for (const file of fs.readdirSync(path.join(site, 'pages'))) {
-    const { meta, body } = parsePage(read(path.join(site, 'pages', file)));
+  function wrap(meta, body) {
     const nav = (name) => (meta.nav === name ? ' aria-current="page"' : '');
-    const html = `<!doctype html>
+    return `<!doctype html>
 <html lang="en">
 <head>
-${head.replace('{{title}}', escAttr(meta.title)).replace(/\{\{title\}\}/g, escAttr(meta.title))
+${head.replace(/\{\{title\}\}/g, escAttr(meta.title))
   .replace(/\{\{description\}\}/g, escAttr(meta.description)).replace(/\{\{path\}\}/g, meta.path)}</head>
 <body>
-${header.replace('{{nav_home}}', nav('home')).replace('{{nav_w4}}', nav('w4')).replace('{{nav_filing}}', nav('filing')).replace('{{nav_accuracy}}', nav('accuracy'))}
-${body.replace('{{cases}}', file === 'accuracy.html' ? casesTable() : '')}
+${header.replace('{{nav_home}}', nav('home')).replace('{{nav_w4}}', nav('w4')).replace('{{nav_filing}}', nav('filing')).replace('{{nav_tools}}', nav('tools'))}
+${body}
 ${footer}</body>
 </html>
 `;
-    fs.writeFileSync(path.join(out, file), html);
   }
+
+  for (const file of fs.readdirSync(path.join(site, 'pages'))) {
+    const { meta, body } = parsePage(read(path.join(site, 'pages', file)));
+    fs.writeFileSync(path.join(out, file), wrap(meta, body.replace('{{cases}}', file === 'accuracy.html' ? casesTable() : '')));
+  }
+
+  // Company pages
+  fs.mkdirSync(path.join(out, 'rsu'), { recursive: true });
+  for (const c of COMPANIES) {
+    fs.writeFileSync(path.join(out, 'rsu', c.slug + '.html'), wrap({
+      title: `${c.name} RSU taxes: vesting, withholding and what you'll owe | Backbone`,
+      description: `How ${c.name} RSUs are taxed when they vest, why 22% withholding often falls short, and how much to set aside per vest.`,
+      path: '/rsu/' + c.slug, nav: 'tools',
+    }, companyPage(c)));
+  }
+  fs.writeFileSync(path.join(out, 'rsu.html'), wrap({
+    title: 'RSU taxes by company | Backbone',
+    description: 'How RSUs are taxed at Amazon, Google, Meta, Microsoft, Apple and Nvidia: vesting schedules, withholding, and what you\'ll owe.',
+    path: '/rsu', nav: 'tools',
+  }, `<main><section class="hero"><div class="container"><p class="eyebrow">RSU taxes by company</p><h1>How your company's RSUs get taxed</h1><p class="lede">The tax rules are the same everywhere. What changes is how often you vest, how big each vest is, and your state.</p></div></section>
+<div class="container"><div class="tool-grid">${COMPANIES.map((c) => `<a class="tool-card" href="/rsu/${c.slug}"><span class="tag">${c.state === 'none' ? 'No state tax' : 'California'}</span><h2>${c.name}</h2><p>${c.angle}</p></a>`).join('')}</div></div></main>`));
+
+  // Sitemap and robots: public tools and content pages only.
+  const paths = ['/', '/w4', '/filing', '/tools', '/espp', '/moved', '/social-security', '/reminders', '/rsu',
+    ...COMPANIES.map((c) => '/rsu/' + c.slug), '/accuracy', '/pros', '/privacy', '/terms'];
+  const day = new Date().toISOString().slice(0, 10);
+  fs.writeFileSync(path.join(out, 'sitemap.xml'), '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    paths.map((p) => `  <url><loc>https://usebackbone.one${p}</loc><lastmod>${day}</lastmod></url>`).join('\n') + '\n</urlset>\n');
+  fs.writeFileSync(path.join(out, 'robots.txt'), 'User-agent: *\nDisallow: /report\nDisallow: /api/\nSitemap: https://usebackbone.one/sitemap.xml\n');
+
   console.log('built', fs.readdirSync(out).join(', '));
 }
 

@@ -77,11 +77,41 @@
     supplementalRate: 0.0425,
   };
 
+  // VERIFY: NJ, MA, IL use 2025/2026 published rates; thresholds flagged where indexed.
+  // NJ has no standard deduction: $1,000 exemption per person. No flat supplemental rate; employers
+  // commonly withhold vests at the wage-table rate, approximated here at 6.37%.
+  const NJ = {
+    exemption: { single: 1000, mfj: 2000 },
+    brackets: {
+      single: [[20000, 0.014], [35000, 0.0175], [40000, 0.035], [75000, 0.05525], [500000, 0.0637], [1000000, 0.0897], [Infinity, 0.1075]],
+      mfj: [[20000, 0.014], [50000, 0.0175], [70000, 0.0245], [80000, 0.035], [150000, 0.05525], [500000, 0.0637], [1000000, 0.0897], [Infinity, 0.1075]],
+    },
+    supplementalRate: 0.0637,
+  };
+  // MA: 5% flat after a $4,400 / $8,800 exemption, plus the 4% surtax on income over the indexed
+  // threshold ($1,083,150 for 2025; 2026 ESTIMATED at +2.3%). Supplemental withholding 5%.
+  const MA = {
+    exemption: { single: 4400, mfj: 8800 },
+    rate: 0.05,
+    surtaxThreshold: 1108050, surtaxRate: 0.04, surtaxEstimated: true,
+    supplementalRate: 0.05,
+  };
+  // IL: 4.95% flat after a $2,850 exemption per person, which disappears above $250k / $500k AGI.
+  const IL = {
+    exemption: { single: 2850, mfj: 5700 },
+    exemptionAgiLimit: { single: 250000, mfj: 500000 },
+    rate: 0.0495,
+    supplementalRate: 0.0495,
+  };
+
   const STATES = {
     none: { label: 'No state income tax (WA, TX, FL, NV, ...)', supplementalRate: 0 },
     CA: { label: 'California', supplementalRate: CA.supplementalRate },
     NY: { label: 'New York (outside NYC)', supplementalRate: NY.supplementalRate },
     NYC: { label: 'New York City', supplementalRate: NY.supplementalRate + NYC.supplementalRate },
+    NJ: { label: 'New Jersey', supplementalRate: NJ.supplementalRate },
+    MA: { label: 'Massachusetts', supplementalRate: MA.supplementalRate },
+    IL: { label: 'Illinois', supplementalRate: IL.supplementalRate },
   };
 
   function bracketTax(income, brackets) {
@@ -116,6 +146,21 @@
         marginal += marginalRate(taxable, NYC.brackets[status]);
       }
       return { tax, taxable, marginal };
+    }
+    if (state === 'NJ') {
+      const taxable = Math.max(0, agi - NJ.exemption[status]);
+      return { tax: bracketTax(taxable, NJ.brackets[status]), taxable, marginal: marginalRate(taxable, NJ.brackets[status]) };
+    }
+    if (state === 'MA') {
+      const taxable = Math.max(0, agi - MA.exemption[status]);
+      const over = taxable > MA.surtaxThreshold;
+      const tax = taxable * MA.rate + Math.max(0, taxable - MA.surtaxThreshold) * MA.surtaxRate;
+      return { tax, taxable, marginal: MA.rate + (over ? MA.surtaxRate : 0) };
+    }
+    if (state === 'IL') {
+      const ex = agi > IL.exemptionAgiLimit[status] ? 0 : IL.exemption[status];
+      const taxable = Math.max(0, agi - ex);
+      return { tax: taxable * IL.rate, taxable, marginal: IL.rate };
     }
     return { tax: 0, taxable: 0, marginal: 0 };
   }
@@ -231,7 +276,20 @@
     };
   }
 
-  const api = { YEAR, FED, FED_2027, fedFor, saltCap, CA, NY, NYC, STATES, bracketTax, marginalRate, stateTax, rsuFederalWithholding, compute };
+  // Tax that RSU/bonus income adds beyond what's withheld on it at the supplemental rates, assuming
+  // salary withholding is right. Exact bracket math (not marginal rate x vest).
+  function rsuShortfall({ status, state, salary, rsu, year }) {
+    const st = STATES[state] ? state : 'none';
+    const base = compute({ year, status, state: st, ytdWages: salary });
+    const r = compute({ year, status, state: st, ytdWages: salary + rsu, ytdSupplemental: rsu });
+    const fed = (r.federal.totalTax - base.federal.totalTax) - rsuFederalWithholding(rsu, 0) -
+      (r.federal.addlMedicareWithheld - base.federal.addlMedicareWithheld);
+    const stateGap = st === 'none' ? 0 : (r.state.tax - base.state.tax) - rsu * STATES[st].supplementalRate;
+    return { federal: Math.max(0, fed), state: Math.max(0, stateGap), total: Math.max(0, fed) + Math.max(0, stateGap),
+      fedMarginal: r.federal.marginal, stateMarginal: r.state.marginal };
+  }
+
+  const api = { YEAR, rsuShortfall, FED, FED_2027, fedFor, saltCap, CA, NY, NYC, NJ, MA, IL, STATES, bracketTax, marginalRate, stateTax, rsuFederalWithholding, compute };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TrueUp = api;
 })(typeof self !== 'undefined' ? self : this);

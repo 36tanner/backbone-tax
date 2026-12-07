@@ -12,7 +12,7 @@ nav: home
       <p class="lede">Most employers withhold a flat 22% federal when RSUs vest. If your bracket is higher, the difference comes due in April. Enter your latest pay stub to see the amount, and the one payment that matters before January&nbsp;15.</p>
       <ul class="facts">
         <li>2026 IRS and state tables</li>
-        <li>Federal, California, New York</li>
+        <li>Federal + CA, NY, NJ, MA, IL</li>
         <li>Runs in your browser</li>
       </ul>
     </div>
@@ -37,6 +37,9 @@ nav: home
                 <option value="CA">California</option>
                 <option value="NY">New York (outside NYC)</option>
                 <option value="NYC">New York City</option>
+                <option value="NJ">New Jersey</option>
+                <option value="MA">Massachusetts</option>
+                <option value="IL">Illinois</option>
                 <option value="none">No state income tax</option>
               </select>
               <span class="help" id="stateHelp">WA, TX, FL, NV and others: choose “No state income tax”.</span>
@@ -188,6 +191,7 @@ nav: home
   <button class="btn jump" id="jump" type="button">See my result</button>
 </main>
 <script src="/assets/tax.js"></script>
+<script src="/assets/lead.js"></script>
 <script src="/assets/app.js"></script>
 <script src="/assets/stub-parse.js"></script>
 <script src="/assets/stub-reader.js"></script>

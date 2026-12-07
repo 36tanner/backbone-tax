@@ -55,5 +55,18 @@ eq('research case: CA balance (refund)', r.state.balance, -2817, 60);
 eq('SALT cap at 600k', T.saltCap(600000), 11900);
 eq('SALT cap at 700k', T.saltCap(700000), 10000);
 
+// New states
+eq('NJ single 300k', T.stateTax('NJ', 'single', 300000).tax,
+  20000 * 0.014 + 15000 * 0.0175 + 5000 * 0.035 + 35000 * 0.05525 + (299000 - 75000) * 0.0637);
+eq('MA single 300k', T.stateTax('MA', 'single', 300000).tax, (300000 - 4400) * 0.05);
+eq('MA surtax over threshold', T.stateTax('MA', 'single', 2000000).tax, (2000000 - 4400) * 0.05 + (2000000 - 4400 - 1108050) * 0.04);
+eq('IL exemption phased out over 250k', T.stateTax('IL', 'single', 300000).tax, 300000 * 0.0495);
+eq('IL exemption under 250k', T.stateTax('IL', 'single', 100000).tax, (100000 - 2850) * 0.0495);
+eq('IL vest withholding rate', T.STATES.IL.supplementalRate, 0.0495, 0);
+
+// RSU shortfall: exact bracket math. $150k salary + $100k RSUs, single, no state:
+// tax(233,900 taxable) - tax(133,900) = 26,570; minus 22% withheld = 4,570
+eq('rsuShortfall exact', T.rsuShortfall({ status: 'single', state: 'none', salary: 150000, rsu: 100000 }).total, 4570);
+
 console.log(fail ? `\n${fail} failing` : '\nall passing');
 process.exit(fail ? 1 : 0);

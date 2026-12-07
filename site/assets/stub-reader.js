@@ -20,7 +20,7 @@
     ['statePerCheck', 'State withheld this paycheck', true],
     ['paychecksLeft', 'Paychecks left this year', false],
   ];
-  const STATE_NAMES = { CA: 'California', NY: 'New York', NYC: 'New York City' };
+  const STATE_NAMES = { CA: 'California', NY: 'New York', NYC: 'New York City', NJ: 'New Jersey', MA: 'Massachusetts', IL: 'Illinois' };
   const fmt = (n) => '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 

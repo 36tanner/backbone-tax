@@ -4,7 +4,7 @@ import { put } from '@vercel/blob';
 import { randomUUID } from 'node:crypto';
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
-const STATES = new Set(['CA', 'NY', 'NYC', 'none', '']);
+const STATES = new Set(['CA', 'NY', 'NYC', 'NJ', 'MA', 'IL', 'none', '']);
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'POST only' });

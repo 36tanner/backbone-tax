@@ -9,7 +9,7 @@
     'priorYearTax', 'priorYearAgiOver150k', 'checksLeft',
   ];
   const STORAGE_KEY = 'backbone.w4.2027.v1';
-  const STATE_NAMES = { CA: 'California', NY: 'New York', NYC: 'New York + NYC', none: '' };
+  const STATE_NAMES = { CA: 'California', NY: 'New York', NYC: 'New York + NYC', NJ: 'New Jersey', MA: 'Massachusetts', IL: 'Illinois', none: '' };
 
   const parseMoney = (v) => {
     const x = parseFloat(String(v).replace(/[^0-9.]/g, ''));

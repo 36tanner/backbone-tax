@@ -1,0 +1,19 @@
+<!--
+title: Your 2026 equity tax report | Backbone
+description: A complete, printable 2026 tax projection for RSU and ESPP income: federal and state, payment plan, 2027 withholding and cost-basis corrections, ready to hand to a CPA.
+path: /report
+nav: none
+-->
+<main class="report-page">
+  <div class="container">
+    <div class="report-bar">
+      <p id="reportNote">Built from what you entered on this device. Nothing was sent anywhere.</p>
+      <button class="btn" type="button" id="printReport">Save as PDF</button>
+    </div>
+    <article id="report" aria-live="polite"></article>
+  </div>
+</main>
+<script src="/assets/tax.js"></script>
+<script src="/assets/w4.js"></script>
+<script src="/assets/basis.js"></script>
+<script src="/assets/report.js"></script>

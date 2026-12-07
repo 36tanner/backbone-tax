@@ -4,6 +4,11 @@ Tax tools for people paid in equity (RSUs, ESPP). Live at https://usebackbone.on
 
 - **Year-end check** (`/`): projects the full-year federal and state return from a pay stub and says what to pay before January 15.
 - **Filing guide** (`/filing`): corrects RSU and ESPP cost basis from a 1099-B and produces the Form 8949 lines.
+- **2027 W-4 planner** (`/w4`), **ESPP sell-or-hold** (`/espp`), **RSU state split after a move** (`/moved`), **excess Social Security** (`/social-security`).
+- **Full report** (`/report`): printable CPA-ready report built in the browser from the year-end check and filing guide. Sold through a Stripe Payment Link once `REPORT_CHECKOUT_URL` in `site/assets/app.js` is set.
+- **Vest reminders** (`/reminders`): saves a vest schedule; a daily cron emails a week before each vest.
+- **CPA match** (year-end result, `/pros`): lead capture for referrals.
+- **Company pages** (`/rsu/<slug>`): generated from `scripts/companies.js`.
 - **Accuracy** (`/accuracy`): published test cases, generated from the engine at build time.
 
 ## Layout
@@ -12,6 +17,7 @@ Tax tools for people paid in equity (RSUs, ESPP). Live at https://usebackbone.on
 | --- | --- |
 | `tax.js` | Year-end tax engine (pure functions, browser + Node) |
 | `basis.js` | Cost-basis engine for RSU/ESPP sales |
+| `tools.js` | Excess Social Security, ESPP sell-or-hold, RSU sourcing after a move |
 | `w4.js` | 2027 withholding planner (W-4 line 4(c), RSU election, estimate schedule) |
 | `stub-parse.js` | Pay-stub reader: turns positioned text (from pdf.js or Tesseract OCR) into form values |
 | `site/pages/` | Page bodies with a front-matter comment (title, description, path, nav) |
@@ -19,13 +25,14 @@ Tax tools for people paid in equity (RSUs, ESPP). Live at https://usebackbone.on
 | `site/assets/` | Styles, page scripts, icons |
 | `scripts/build.js` | Builds `public/` (the deployed output) |
 | `scripts/cases.js` | Test cases shown on the accuracy page |
-| `api/` | Vercel functions: email signup and anonymous demand tracking (Vercel Blob) |
+| `scripts/companies.js` | Company RSU pages |
+| `api/` | Vercel functions (Vercel Blob): signup, demand tracking, leads, vest reminders, unsubscribe, daily reminder cron |
 
 ## Commands
 
 ```sh
 npm install
-node test.js && node test-basis.js && node test-w4.js   # engine tests
+node test.js && node test-basis.js && node test-w4.js && node test-tools.js   # engine tests
 node test/stub.test.mjs              # pay-stub PDFs -> parser
 node test/ocr.test.mjs               # pay-stub images -> OCR -> parser
 node test/make-stubs.js              # regenerate sample stubs (needs Playwright)
@@ -35,3 +42,13 @@ node scripts/build.js                # writes public/
 Pay stubs are read entirely in the browser: digital PDFs through pdf.js, photos and scans through Tesseract OCR. Both are self-hosted under `public/assets/vendor/`, so no file or text leaves the device.
 
 Vercel serves `public/` (see `vercel.json`) and the functions in `api/`. Signups and events are stored in the private Blob store `usebackbone-signups`.
+
+### Environment variables (Vercel project)
+
+| Name | Needed for |
+| --- | --- |
+| `BLOB_READ_WRITE_TOKEN` | All storage (set by the Blob integration) |
+| `RESEND_API_KEY` | Sending reminder, confirmation and lead-notification emails. Without it everything still saves; emails are skipped. |
+| `EMAIL_FROM` | Optional sender, default `Backbone <reminders@usebackbone.one>` (domain must be verified in Resend) |
+| `NOTIFY_EMAIL` | Optional address for lead notifications, default the contact address |
+| `CRON_SECRET` | Authorizes Vercel Cron to call `/api/cron-reminders` (daily, 15:00 UTC) |

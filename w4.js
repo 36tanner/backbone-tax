@@ -102,7 +102,7 @@
         tax: S.tax,
         withheld: S.withheld,
         extraPerCheck: stShort / checksLeft,
-        form: i.state === 'CA' ? 'DE 4' : 'IT-2104',
+        form: { CA: 'DE 4', NY: 'IT-2104', NYC: 'IT-2104', NJ: 'NJ-W4', MA: 'M-4', IL: 'IL-W-4' }[i.state],
         quarters: sched.map((q) => ({ due: q.due, amount: stShort * q.share })),
       };
     }
