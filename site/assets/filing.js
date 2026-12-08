@@ -172,7 +172,8 @@
       `<div class="field bracket"><label for="bracket">Your federal tax bracket</label><select class="select" id="bracket">` +
       ['0.12', '0.22', '0.24', '0.32', '0.35', '0.37'].map((x) => `<option value="${x}"${x === bracket ? ' selected' : ''}>${Math.round(x * 100)}%</option>`).join('') +
       `</select><span class="help">Federal only. Short-term gains use your bracket; long-term use ${Math.round(ltRate(b) * 100)}%.</span></div>` +
-      (fixes ? '<a class="side-link" href="#steps">How to enter the correction</a>' : '');
+      (fixes ? '<a class="side-link" href="#steps">How to enter the correction</a>' : '') +
+      (window.Offers ? Offers.taxSoftwareHtml(window.BACKBONE_CONFIG) : '');
     $('bracket').addEventListener('change', (e) => { bracket = e.target.value; update(); });
   }
 

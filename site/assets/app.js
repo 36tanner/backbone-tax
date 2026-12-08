@@ -11,7 +11,7 @@
     'stateEstPaid', 'propertyTax', 'otherItemized', 'priorYearTax', 'priorYearAgiOver150k',
   ];
   const STORAGE_KEY = 'backbone.trueup.v1';
-  // Payments are controlled only by site/assets/config.js (PAYMENTS_ENABLED, default false).
+  // Payments and referral placements are controlled only by config.js (all off by default).
   const CONFIG = window.BACKBONE_CONFIG || {};
   const CHECKOUT_URL = CONFIG.PAYMENTS_ENABLED === true && CONFIG.REPORT_CHECKOUT_URL ? CONFIG.REPORT_CHECKOUT_URL : '';
   const STATE_NAMES = { CA: 'California', NY: 'New York', NYC: 'New York + NYC', NJ: 'New Jersey', MA: 'Massachusetts', IL: 'Illinois', none: '' };
@@ -126,6 +126,9 @@
         '<p>Add extra state withholding on your last paycheck, or make a state estimated payment by January 15, 2027.</p></div>';
     }
 
+    // Referral placement (renders nothing unless AFFILIATES_ENABLED and an offer is configured)
+    if (window.Offers) html += Offers.savingsHtml(CONFIG, owe);
+
     // The math
     const dedLabel = F.itemized
       ? `Itemized deduction<span class="note">State tax${v.state === 'CA' ? ', SDI' : ''}${v.propertyTax ? ', property tax' : ''}${v.otherItemized ? ', mortgage and charity' : ''}; state and local taxes capped at ${usd(TrueUp.saltCap(r.agi))}</span>`
@@ -199,7 +202,8 @@
         '<div class="field"><label for="mName">Name</label><input class="input" id="mName" data-key="name" autocomplete="name"></div>' +
         '<div class="field"><label for="mEmail">Email</label><input class="input" type="email" id="mEmail" data-key="email" autocomplete="email"></div>' +
         '<div class="field full"><label for="mSit">What\'s going on? <span class="opt">(optional)</span></label><textarea class="input" id="mSit" data-key="situation" rows="3" placeholder="RSUs at a public company, sold ESPP shares, moved from CA in June…"></textarea></div>' +
-        '</div><button class="btn" type="submit">Request an introduction</button><p class="status report-note" role="status">Free to ask. We send your name, email and this note to one CPA who handles equity pay in your state. Nothing else from the calculator is shared.</p></form>';
+        '</div><button class="btn" type="submit">Request an introduction</button><p class="status report-note" role="status">Free to ask. We send your name, email and this note to one CPA who handles equity pay in your state. Nothing else from the calculator is shared.</p>' +
+        (window.Offers && Offers.leadFeeDisclosure(CONFIG) ? `<p class="report-note">${esc(Offers.leadFeeDisclosure(CONFIG))}</p>` : '') + '</form>';
     } else {
       body = '<button class="btn secondary" type="button" id="matchBtn">Find a CPA who does equity pay</button>';
     }
