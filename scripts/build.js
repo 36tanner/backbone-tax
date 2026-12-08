@@ -102,6 +102,12 @@ function build() {
   fs.copyFileSync(path.join(root, 'basis.js'), path.join(out, 'assets', 'basis.js'));
   fs.copyFileSync(path.join(root, 'w4.js'), path.join(out, 'assets', 'w4.js'));
   fs.copyFileSync(path.join(root, 'tools.js'), path.join(out, 'assets', 'tools.js'));
+  fs.copyFileSync(path.join(root, 'config.js'), path.join(out, 'assets', 'config.js'));
+  fs.copyFileSync(path.join(root, 'offers.js'), path.join(out, 'assets', 'offers.js'));
+  // Partner widget: the on/off flag is baked in at build time so a disabled widget does nothing.
+  const SITE_CONFIG = require('../config.js');
+  fs.writeFileSync(path.join(out, 'assets', 'embed.js'),
+    read(path.join(site, 'embed', 'embed.js')).replace('__EMBED_ENABLED__', SITE_CONFIG.EMBED_ENABLED === true ? 'true' : 'false'));
   fs.copyFileSync(path.join(root, 'stub-parse.js'), path.join(out, 'assets', 'stub-parse.js'));
   // pdf.js (self-hosted so pay stubs are read without any third-party request)
   fs.mkdirSync(path.join(out, 'assets', 'vendor'), { recursive: true });
@@ -127,7 +133,8 @@ function build() {
 <html lang="en">
 <head>
 ${head.replace(/\{\{title\}\}/g, escAttr(meta.title))
-  .replace(/\{\{description\}\}/g, escAttr(meta.description)).replace(/\{\{path\}\}/g, meta.path)}</head>
+  .replace(/\{\{description\}\}/g, escAttr(meta.description)).replace(/\{\{path\}\}/g, meta.path)
+  .replace('{{robots}}', meta.robots === 'noindex' ? '<meta name="robots" content="noindex">\n' : '')}</head>
 <body>
 ${header.replace('{{nav_home}}', nav('home')).replace('{{nav_w4}}', nav('w4')).replace('{{nav_filing}}', nav('filing')).replace('{{nav_tools}}', nav('tools'))}
 ${body}

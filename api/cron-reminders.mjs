@@ -3,6 +3,8 @@
 import { list, get, put } from '@vercel/blob';
 import { SITE, escHtml, sendEmail } from './_lib/common.mjs';
 import { setAside } from './_lib/reminder-math.mjs';
+import SITE_CONFIG from '../config.js';
+import Offers from '../offers.js';
 
 const usd = (x) => '$' + Math.round(x).toLocaleString('en-US');
 const STATE_NAMES = { CA: 'California', NY: 'New York', NYC: 'New York + NYC', NJ: 'New Jersey', MA: 'Massachusetts', IL: 'Illinois' };
@@ -37,10 +39,11 @@ export default async function handler(req, res) {
           const ok = await sendEmail({
             to: rec.email,
             subject: `RSUs vest ${when}: set aside about ${usd(s.amount)}`,
-            text: `Your ${usd(v.value)} vest on ${when} will be withheld at 22% federal. At your ${Math.round(s.fedMarginal * 100)}% bracket${stateLine}, that leaves about ${usd(s.amount)} unpaid.\n\nOptions:\n- Move ${usd(s.amount)} to savings when the shares land, for April.\n- Or raise your withholding: ${SITE}/w4\n\nShare price changed a lot? Update your schedule: ${SITE}/reminders\n\nStop these emails: ${unsub}`,
+            text: `Your ${usd(v.value)} vest on ${when} will be withheld at 22% federal. At your ${Math.round(s.fedMarginal * 100)}% bracket${stateLine}, that leaves about ${usd(s.amount)} unpaid.\n\nOptions:\n- Move ${usd(s.amount)} to savings when the shares land, for April.\n- Or raise your withholding: ${SITE}/w4\n\nShare price changed a lot? Update your schedule: ${SITE}/reminders\n\n${[Offers.savingsText(SITE_CONFIG, s.amount), Offers.sponsorText(SITE_CONFIG)].filter(Boolean).map((x) => x + '\n\n').join('')}Stop these emails: ${unsub}`,
             html: `<p>Your <b>${usd(v.value)}</b> vest on <b>${escHtml(when)}</b> will be withheld at 22% federal. At your ${Math.round(s.fedMarginal * 100)}% bracket${escHtml(stateLine)}, that leaves about <b>${usd(s.amount)}</b> unpaid.</p>` +
               `<p><b>Options</b></p><ul><li>Move ${usd(s.amount)} to savings when the shares land, for April.</li><li>Or raise your withholding with the <a href="${SITE}/w4">2027 W-4 planner</a>.</li></ul>` +
               `<p>Share price changed a lot? <a href="${SITE}/reminders">Update your schedule</a>.</p>` +
+              Offers.savingsHtml(SITE_CONFIG, s.amount) + Offers.sponsorHtml(SITE_CONFIG) +
               `<p style="color:#6b717b;font-size:13px"><a href="${unsub}">Stop these emails</a></p>`,
           });
           if (ok) { v.sent = true; sent++; }

@@ -66,7 +66,7 @@ function render(d) {
     : '<p style="color:#6b717b">None this week.</p>';
   const clicks = d.rows[1][2];
   const nudge = clicks >= 30
-    ? '<p><b>Report clicks have passed 30.</b> Payments stay off until you decide (PAYMENTS_ENABLED in site/assets/config.js).</p>' : '';
+    ? '<p><b>Report clicks have passed 30.</b> Payments stay off until you decide (PAYMENTS_ENABLED in config.js).</p>' : '';
   const html = `<div style="font:15px/1.5 system-ui,sans-serif;color:#15171a;max-width:640px">` +
     `<h2 style="margin:0 0 4px">Backbone weekly digest</h2><p style="margin:0 0 16px;color:#6b717b">Week ending ${d.weekEnding}</p>` +
     `<table style="border-collapse:collapse"><tr><th style="text-align:left;padding:4px 12px 4px 0">Metric</th><th style="padding:4px 12px">This week</th><th style="padding:4px 12px">All time</th><th></th></tr>${table}</table>` +

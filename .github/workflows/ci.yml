@@ -19,7 +19,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Engine tests
-        run: node test.js && node test-basis.js && node test-w4.js && node test-tools.js
+        run: node test.js && node test-basis.js && node test-w4.js && node test-tools.js && node test-offers.js
       - name: Pay-stub parser (PDF)
         run: node test/stub.test.mjs
       - name: Pay-stub parser (OCR)

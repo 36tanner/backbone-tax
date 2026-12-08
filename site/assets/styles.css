@@ -367,3 +367,11 @@ textarea.input { height: auto; min-height: 96px; padding-top: 10px; resize: vert
 }
 .r-table td:first-child { white-space: normal; }
 #addRows { margin-top: 14px; }
+
+/* ---------- Referral placements (off by default) ---------- */
+.offer { margin-top: 18px; padding: 14px 16px; border: 1px dashed var(--line-strong); border-radius: var(--radius); font-size: 14px; color: var(--ink-2); }
+.offer p { margin: 0 0 6px; }
+.offer-k { font: 500 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.offer-list { margin: 0 0 6px; padding-left: 18px; }
+.offer-disclosure { font-size: 12px; color: var(--muted); margin: 6px 0 0 !important; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; overflow-x: auto; font: 13px/1.5 var(--mono); }

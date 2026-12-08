@@ -5,6 +5,8 @@
 import { put } from '@vercel/blob';
 import { randomUUID } from 'node:crypto';
 import { EMAIL_RE, STATE_CODES, OWNER_EMAIL, readBody, clean, escHtml, sendEmail } from './_lib/common.mjs';
+import SITE_CONFIG from '../config.js';
+import Offers from '../offers.js';
 
 const INCOMES = new Set(['under-250k', '250k-500k', '500k-1m', 'over-1m', '']);
 
@@ -35,6 +37,9 @@ export default async function handler(req, res) {
     return res.status(500).json({ ok: false, error: 'Could not save right now. Try again in a minute.' });
   }
 
+  // With lead fees on, suggest partners who cover this state (owner's email only; never shown to users).
+  const partners = kind === 'client' ? Offers.matchPartners(SITE_CONFIG, record.state) : [];
+  if (partners.length) record.suggestedPartners = partners.map((p) => `${p.name}${p.firm ? ' (' + p.firm + ')' : ''}`).join('; ');
   const rows = Object.entries(record).map(([k, v]) => `<tr><td><b>${escHtml(k)}</b></td><td>${escHtml(v)}</td></tr>`).join('');
   await sendEmail({
     to: process.env.NOTIFY_EMAIL || OWNER_EMAIL,
