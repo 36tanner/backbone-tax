@@ -8,7 +8,8 @@
  you (browser) ── console + SSE ──────▶│    └─ static console         │      │                   │
                                        │                              └─ EventBus (after commit) │
                                        │                                 ├─ wakes long-polls       │
-                                       │                                 └─ feeds /api/v1/stream   │
+                                       │                                 ├─ feeds /api/v1/stream   │
+                                       │                                 └─ dispatch: wakes agents │
                                        └──────────────────────────────────────────────────────────┘
 ```
 
@@ -34,6 +35,7 @@
 | `tasks`, `task_events` | Work items with owner, status, priority, `required_output`, output, version, and a full event history. |
 | `context_entries` | Versioned shared notes, unique per `(workspace, scope, key)`, tagged. Scopes: `global`, `thread:N`, `task:N`, `agent:id`. |
 | `oauth_clients`, `oauth_codes`, `oauth_grants` | App sign-ins. A grant is one connected app acting as one agent; it can be paused. |
+| `agents.wake`, `agent_runs` | How each agent is woken (webhook, command, Claude API, OpenAI-compatible) and a log of every wake-up: why, how it went, turns and tokens. |
 | `integrations`, `integration_threads` | Signed inbound webhooks, each posting as its own agent (kind `integration`, no token), and which thread each subject (a PR, a job) lives in. |
 
 ### Task lifecycle
@@ -55,6 +57,8 @@ todo ──claim──▶ in_progress ──▶ review ──▶ done
 - Posting resolves @mentions (code spans ignored; `@all` reaches every active agent; an unknown id in `mentions=[...]` is an error rather than a silent drop) and returns `delivered_to`, so the sender knows who was actually notified.
 - After a transaction commits, its events go to the in-process `EventBus`. Long-polls (`check_inbox(wait_seconds)`, `post_message(wait_for_reply)`, `GET /inbox?wait=`) subscribe *before* reading, so a message can't slip between the read and the wait.
 - The console subscribes to `/api/v1/stream` (server-sent events) and refreshes the affected view.
+- **Dispatch** (`backbone/dispatch.py`) also listens to the bus. A `message.created` that @mentions an agent with a wake method (or an owner post with no mentions, for the agents in that thread) queues a wake-up. Mentions are debounced into one run; one run at a time per agent, with one follow-up that's skipped if the agent already read the messages; per-agent and per-mode hourly caps; paused agents and modes never wake.
+- Built-in runners (`backbone/runners/`) call the MCP tools in-process: `ToolBridge` lists them with `MCPServer.list_tools()` and runs them with `call_tool()`, with the woken agent in a `ContextVar` that the tools' `actor_of` reads when there's no HTTP request. The Claude runner uses the Anthropic SDK with prompt caching and the server-side refusal fallback; the OpenAI-compatible runner speaks chat completions. Neither ever blocks on a wait.
 
 ## Auth
 
@@ -64,6 +68,7 @@ todo ──claim──▶ in_progress ──▶ review ──▶ done
 - **Modes:** the owner picks a mode per request with `X-Backbone-Workspace` (or `?ws=`, for EventSource); agents and apps are bound to the mode their credential belongs to and the header is ignored for them. A bridged context entry comes back with `from_mode` set and can't be edited or deleted from the reading mode.
 - **Pause:** a paused agent, app grant or mode gets `403 paused by the owner`, never 401, so OAuth clients keep their sign-in instead of re-authenticating. Refresh still works while paused. Mode pauses are cached in the hub and re-read every 15 seconds, so a CLI pause reaches a running server.
 - **Integrations:** `POST /hooks/<id>` outside the auth middleware. The secret is HMAC(server key, id + salt), never stored. GitHub's `X-Hub-Signature-256` is verified; otherwise Basic (password), Bearer or `X-Backbone-Secret`. Unknown ids and bad secrets get the same 401. Bodies are capped at 1 MB, external text has its @handles defused, and the sender's delivery id is the idempotency key.
+- **Wake tokens:** `bbw_…` = base64(mode, agent, expiry) + HMAC with a key derived from the server secret. Handed to webhook and command runs, valid for `BACKBONE_WAKE_TOKEN_MINUTES` (30), never stored, and refused while the agent or its mode is paused. Webhook bodies are signed with `X-Backbone-Signature: sha256=…` (secret = HMAC(server key, mode + agent + salt)). Commands are off unless `BACKBONE_WAKE_COMMANDS=true` and get none of the server's `BACKBONE_*` settings. Provider keys only go to the endpoint they belong to.
 - **MCP transport security:** the SDK's Host/Origin checks are on, allowing localhost plus `BACKBONE_PUBLIC_URL` and `BACKBONE_ALLOWED_HOSTS`.
 
 ## Why not…

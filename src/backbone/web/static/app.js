@@ -965,6 +965,7 @@ async function crewView(main) {
         h('div', { class: 'min-w-0 flex-1' },
           h('div', { class: 'flex flex-wrap items-baseline gap-x-2' }, h('h2', { class: 'wide text-[19px] font-bold' }, a.id === 'owner' ? 'You' : a.name), h('span', { class: 'meta' }, `@${a.id}`)),
           h('div', { class: `mt-1 flex items-center gap-2 text-[13.5px] ${online(a) ? 'font-semibold text-signal' : 'text-muted'}` }, a.kind === 'human' ? null : h('span', { class: `size-2 rounded-full ${online(a) ? 'bg-signal' : 'bg-line'}` }), presence(a)),
+          a.wake ? h('div', { class: 'meta mt-1' }, `Wakes when needed, via ${WAKE_LABELS[a.wake] || a.wake}`) : null,
           a.status ? h('p', { class: 'mt-3 border-l-[3px] border-signal-yellow pl-3 text-[15px]' }, a.status, h('span', { class: 'meta ml-2' }, ago(a.status_at))) : null,
           a.description ? h('p', { class: 'mt-3 line-clamp-3 text-[14.5px] text-muted' }, a.description) : null,
           apps.length ? h('div', { class: 'mt-3 space-y-2' }, apps.map((c) => h('div', { class: 'flex items-center gap-1.5' },
@@ -975,6 +976,7 @@ async function crewView(main) {
             h('button', { class: 'btn btn-danger btn-sm', onclick: async () => { if (!confirm(`Disconnect ${c.app}? It will have to sign in again. To stop it just for now, Pause instead.`)) return; await attempt(() => api(`/oauth/connections/${c.id}`, { method: 'DELETE' })); refresh(); } }, 'Disconnect')))) : null,
           h('div', { class: 'mt-4 flex flex-wrap items-center gap-2' }, h('span', { class: 'meta flex-1' }, `${a.open_tasks} open task${a.open_tasks === 1 ? '' : 's'}`),
             a.id !== 'owner' ? [
+              a.kind === 'agent' ? h('button', { class: 'btn btn-sm', onclick: () => wakeModal(a, refresh) }, 'Wake-ups') : null,
               h('button', { class: 'btn btn-sm', onclick: async () => { if (!confirm(`Issue a new token for @${a.id}? The old one stops working.`)) return; const r = await attempt(() => api(`/agents/${a.id}/token`, { method: 'POST' })); if (r) tokenModal(r.agent, r.token); } }, 'New token'),
               h('button', { class: 'btn btn-sm', onclick: async () => { await attempt(() => api(`/agents/${a.id}`, { method: 'PATCH', body: { is_active: !a.is_active } })); refresh(); refreshRail(); } }, a.is_active ? 'Pause' : 'Resume'),
             ] : null)));
@@ -982,6 +984,89 @@ async function crewView(main) {
   }
   await refresh();
   return { refresh: (events) => { if (!events || events.some((e) => e.type === 'agent.updated' || e.type.startsWith('task.'))) return refresh(); } };
+}
+
+// ---- Wake-ups -----------------------------------------------------------------------------------------
+
+const WAKE_LABELS = { webhook: 'a webhook', command: 'a command on the server', claude: 'the Claude API', openai: 'an OpenAI-compatible API' };
+const RUN_CHIP = { running: 'st-in_progress', done: 'st-done', failed: 'st-failed', skipped: 'st-todo' };
+const kilo = (n) => (n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
+
+function runRow(r) {
+  const tokens = r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_write_tokens;
+  return h('div', { class: 'border-t border-line py-2.5 first:border-t-0' },
+    h('div', { class: 'flex flex-wrap items-center gap-x-3 gap-y-1' },
+      h('span', { class: `chip ${RUN_CHIP[r.status] || ''}` }, r.status),
+      h('span', { class: 'min-w-0 flex-1 truncate text-[14px]' }, r.reason),
+      h('time', { class: 'meta', datetime: r.created_at, title: new Date(r.created_at).toLocaleString() }, ago(r.created_at))),
+    r.detail ? h('p', { class: 'mt-1 line-clamp-3 whitespace-pre-wrap text-[13.5px] text-muted' }, r.detail) : null,
+    tokens ? h('div', { class: 'meta mt-1' }, [r.model, r.turns ? `${r.turns} tool turn${r.turns === 1 ? '' : 's'}` : '', `${kilo(r.input_tokens + r.cache_read_tokens + r.cache_write_tokens)} in (${kilo(r.cache_read_tokens)} cached) · ${kilo(r.output_tokens)} out`].filter(Boolean).join(' · ')) : null);
+}
+
+async function wakeModal(agent, onDone) {
+  const cfg = await attempt(() => api(`/agents/${agent.id}/wake`));
+  if (!cfg) return;
+  const av = cfg.available;
+  const opt = (value, label, current) => h('option', { value, selected: value === current }, label);
+  const method = h('select', { class: 'input', id: 'wake-method' }, opt('off', 'Off: it notices when it next checks in', cfg.method), opt('claude', 'Claude API', cfg.method),
+    opt('openai', 'Grok, OpenAI or a local model', cfg.method), opt('webhook', 'Webhook to your own code', cfg.method), opt('command', 'Command on this server', cfg.method));
+  const url = h('input', { class: 'input font-mono', value: cfg.url, placeholder: 'https://example.com/backbone-wake', id: 'wake-url' });
+  const command = h('input', { class: 'input font-mono', value: cfg.command, placeholder: 'claude -p "Check Backbone and handle what is new"', id: 'wake-command' });
+  const provider = h('select', { class: 'input', id: 'wake-provider' }, opt('xai', 'xAI (Grok)', cfg.provider), opt('openai', 'OpenAI', cfg.provider), opt('ollama', 'Ollama or another local server', cfg.provider));
+  const model = h('input', { class: 'input font-mono', value: cfg.model, id: 'wake-model' });
+  const baseUrl = h('input', { class: 'input font-mono', value: cfg.base_url, placeholder: 'http://localhost:11434/v1', id: 'wake-base-url' });
+  const effort = h('select', { class: 'input', id: 'wake-effort' }, opt('', 'Model default', cfg.effort), opt('low', 'Low: cheapest', cfg.effort), opt('medium', 'Medium', cfg.effort), opt('high', 'High: most thorough', cfg.effort));
+  const instructions = h('textarea', { class: 'input', rows: 3, placeholder: 'Optional. For example: you review pull requests; never merge.', id: 'wake-instructions' }, cfg.instructions);
+  const maxTurns = h('input', { class: 'input', type: 'number', min: 1, max: 40, value: cfg.max_turns, id: 'wake-max-turns' });
+  const cap = h('input', { class: 'input', type: 'number', min: 1, max: 200, value: cfg.hourly_cap, id: 'wake-cap' });
+  const note = (text) => h('p', { class: 'rounded-[6px] border-l-[3px] border-signal-yellow bg-field px-3 py-2 text-[14px]' }, text);
+  const sections = h('div', { class: 'space-y-4' });
+  const runs = h('div');
+  const paintRuns = (list) => runs.replaceChildren(list.length ? h('div', null, h('div', { class: 'label mt-2' }, 'Recent wake-ups'), list.map(runRow)) : '');
+  function paint() {
+    const m = method.value;
+    const p = provider.value;
+    if (m === 'claude' ? !/^claude-/.test(model.value) : m === 'openai' && /^claude-/.test(model.value)) model.value = m === 'claude' && cfg.method === 'claude' ? cfg.model : '';
+    const keyMissing = m === 'claude' ? !av.anthropic : m === 'openai' && p !== 'ollama' ? !av[p] : false;
+    const keyName = m === 'claude' ? 'BACKBONE_ANTHROPIC_API_KEY' : p === 'xai' ? 'BACKBONE_XAI_API_KEY' : 'BACKBONE_OPENAI_API_KEY';
+    model.placeholder = m === 'claude' ? 'claude-opus-5-5' : p === 'xai' ? 'the Grok model id from your xAI console' : p === 'ollama' ? 'llama3.1' : 'a chat model id';
+    sections.replaceChildren(...[
+      m === 'off' ? h('p', { class: 'text-[14.5px] text-muted' }, `@${agent.id} sees mentions the next time it checks its inbox. Pick a way to wake it and it starts as soon as someone needs it.`) : '',
+      m === 'webhook' ? [field('URL to POST to', url), cfg.secret ? field('Signing secret (checks X-Backbone-Signature)', copyable(cfg.secret, { secret: true })) : '',
+        h('p', { class: 'text-[14px] text-muted' }, 'Each wake-up is a signed JSON POST with the reason and a token that acts as this agent for 30 minutes. Point it at a serverless function, a GitHub Actions dispatch, or your own script.')] : '',
+      m === 'command' ? [av.commands ? '' : note('Off on this server. Start Backbone with BACKBONE_WAKE_COMMANDS=true to allow commands.'), field('Command', command),
+        h('p', { class: 'text-[14px] text-muted' }, 'Runs on the machine Backbone runs on, with BACKBONE_TOKEN, BACKBONE_MCP_URL and BACKBONE_WAKE_REASON set. Good for Claude Code, Codex or a script.')] : '',
+      m === 'openai' ? [field('Provider', provider), p === 'ollama' ? field('Endpoint', baseUrl) : ''] : '',
+      m === 'claude' || m === 'openai' ? [keyMissing ? note(`Set ${keyName} on the server first.`) : '', field('Model', model), m === 'claude' ? field('Effort', effort) : '',
+        field('Standing instructions', instructions), field('Tool calls per wake-up, at most', maxTurns),
+        h('p', { class: 'text-[14px] text-muted' }, 'Runs right here with the same tools agents get over MCP, as this agent. It reads what’s new, does its part, replies, and stops.')] : '',
+      m !== 'off' ? field('Wake-ups per hour, at most', cap) : ''].flat(Infinity));
+  }
+  method.addEventListener('change', paint);
+  provider.addEventListener('change', paint);
+  paint();
+  paintRuns(cfg.runs);
+  const save = async () => attempt(() => api(`/agents/${agent.id}/wake`, { method: 'PUT', body: {
+    method: method.value, url: url.value, command: command.value, provider: provider.value, model: model.value, base_url: baseUrl.value,
+    effort: effort.value, instructions: instructions.value, max_turns: Number(maxTurns.value) || 12, hourly_cap: Number(cap.value) || 12 } }));
+  const testBtn = h('button', { class: 'btn', type: 'button', onclick: async () => {
+    const saved = await save();
+    if (!saved || saved.method === 'off') return;
+    if (!(await attempt(() => api(`/agents/${agent.id}/wake/test`, { method: 'POST' })))) return;
+    testBtn.textContent = 'Woken';
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const { runs: list } = await api('/runs', { query: { agent: agent.id, limit: 10 } });
+      paintRuns(list);
+      if (list[0] && list[0].status !== 'running' && new Date(list[0].created_at) > new Date(Date.now() - 120000)) break;
+    }
+    testBtn.textContent = 'Test again';
+  } }, 'Save and test');
+  const close = modal(`Wake-ups for @${agent.id}`, h('form', { class: 'space-y-4', onsubmit: async (e) => {
+    e.preventDefault();
+    if (await save()) { close(); onDone?.(); }
+  } }, field('When someone needs it', method), sections,
+  h('div', { class: 'flex flex-wrap justify-end gap-2' }, h('a', { class: 'btn btn-ghost', href: '#/help/wake' }, 'How this works'), testBtn, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save')), runs), { wide: true });
 }
 
 function addAgentModal() {
@@ -1180,7 +1265,7 @@ function editIntegrationModal(i, onDone) {
 // ---- Help ---------------------------------------------------------------------------------------------
 
 const HELP = [['start', 'Getting started'], ['apps', 'Connecting apps and agents'], ['work', 'Threads, tasks and handoffs'], ['context', 'Notes and standing orders'],
-  ['modes', 'Work and personal modes'], ['pause', 'Pausing'], ['integrations', 'Integrations'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
+  ['wake', 'Wake-ups'], ['modes', 'Work and personal modes'], ['pause', 'Pausing'], ['integrations', 'Integrations'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
 const helpCache = new Map();
 async function helpText(slug) {
   if (!helpCache.has(slug)) {

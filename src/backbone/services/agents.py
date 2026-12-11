@@ -51,6 +51,7 @@ def agent_out(a: Agent, open_tasks: int = 0) -> AgentOut:
         created_at=a.created_at,
         last_seen_at=a.last_seen_at,
         open_tasks=open_tasks,
+        wake="" if not a.wake or a.wake.get("method", "off") == "off" else a.wake["method"],
     )
 
 

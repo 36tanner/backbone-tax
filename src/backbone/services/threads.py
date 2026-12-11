@@ -160,7 +160,14 @@ async def post_message(
         Event(
             "message.created",
             ws,
-            {"thread_id": thread.id, "message_id": msg.id, "author": actor.id, "kind": kind, "task_id": task_id},
+            {
+                "thread_id": thread.id,
+                "message_id": msg.id,
+                "author": actor.id,
+                "kind": kind,
+                "task_id": task_id,
+                "mentions": list(mentioned),
+            },
             notify=frozenset(recipients),
         ),
     )

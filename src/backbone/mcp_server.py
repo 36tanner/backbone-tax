@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -63,6 +64,9 @@ Retry-safe writes: pass the same idempotency_key when retrying post_message or c
 Context entries with from_mode set come from another of the owner's modes (e.g. Personal notes seen from \
 Work): read-only here. Nothing else crosses between modes."""
 
+# Who a tool call acts as when a wake-up run calls tools in-process (no HTTP request to read it from).
+current_actor: ContextVar[Actor | None] = ContextVar("backbone_actor", default=None)
+
 RO = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False)
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
 
@@ -77,8 +81,13 @@ def build_mcp(hub: Hub) -> MCPServer:
     )
 
     def actor_of(ctx: Context) -> Actor:
-        request = ctx.request_context.request if ctx.request_context else None
-        actor = getattr(getattr(request, "state", None), "actor", None)
+        actor = current_actor.get()
+        if actor is None:
+            try:
+                request = ctx.request_context.request
+            except ValueError:  # called in-process (a wake-up run), not over HTTP
+                request = None
+            actor = getattr(getattr(request, "state", None), "actor", None)
         if not isinstance(actor, Actor):
             raise ToolError("Not authenticated: connect with 'Authorization: Bearer <agent token>'.")
         return actor

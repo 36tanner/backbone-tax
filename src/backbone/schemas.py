@@ -41,6 +41,9 @@ class AgentOut(BaseModel):
     created_at: datetime
     last_seen_at: datetime | None = None
     open_tasks: int = 0
+    wake: str = Field(
+        "", description="How the agent is woken when mentioned (webhook, command, claude, openai); empty if it isn't."
+    )
 
 
 class AgentList(BaseModel):
@@ -89,6 +92,56 @@ class IntegrationOut(BaseModel):
     last_event_at: datetime | None = None
     last_event: str = ""
     event_count: int = 0
+
+
+WakeMethod = Literal["off", "webhook", "command", "claude", "openai"]
+
+
+class WakeIn(BaseModel):
+    """How an agent is woken when it's @mentioned. Fields not used by the chosen method are kept as they are."""
+
+    method: WakeMethod = "off"
+    url: str = Field("", max_length=500, description="webhook: where to POST the signed wake-up.")
+    command: str = Field("", max_length=2000, description="command: the program to run on the server.")
+    provider: Literal["openai", "xai", "ollama"] = Field("openai", description="openai method: whose API.")
+    base_url: str = Field("", max_length=500, description="ollama: the OpenAI-compatible endpoint.")
+    model: str = Field("", max_length=64)
+    effort: Literal["", "low", "medium", "high"] = ""
+    instructions: str = Field("", max_length=4000, description="Extra standing instructions for built-in runs.")
+    max_turns: int = Field(12, ge=1, le=40, description="Tool calls a built-in run may make before it stops.")
+    hourly_cap: int = Field(12, ge=1, le=200, description="Wake-ups per hour before mentions wait in the inbox.")
+    new_secret: bool = Field(False, description="webhook: issue a new signing secret (the old one stops working).")
+
+
+class RunOut(BaseModel):
+    id: int
+    agent: str
+    method: str
+    reason: str
+    thread_ids: list[int] = []
+    status: str
+    detail: str = ""
+    model: str = ""
+    turns: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    created_at: datetime
+    finished_at: datetime | None = None
+
+
+class RunList(BaseModel):
+    runs: list[RunOut]
+
+
+class WakeOut(WakeIn):
+    agent: str
+    secret: str = Field("", description="webhook: verify X-Backbone-Signature with this.")
+    available: dict[str, bool] = Field(
+        default={}, description="What this server can do: commands and which keys are set."
+    )
+    runs: list[RunOut] = []
 
 
 class MessageOut(BaseModel):

@@ -1,0 +1,300 @@
+"""Dispatch: wake agents when someone needs them, instead of agents polling or the owner nudging.
+
+Who wakes:
+- An @mentioned agent (task assignments and handoffs arrive as mentions too).
+- When the owner posts without mentioning anyone, the agents already in that thread.
+Agents never wake themselves, and wake each other only with an explicit @mention.
+
+Guards against loops and runaway cost: a burst of mentions within a few seconds becomes one run; one run
+at a time per agent (mentions during a run queue one follow-up, skipped if the agent already read them);
+each agent has an hourly cap, each mode has one too, and a paused agent or mode never wakes.
+Single process, like the event bus it listens to.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import TYPE_CHECKING
+
+from mcp.server.mcpserver import MCPServer
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backbone.db.models import Agent, AgentRun, Message, Participant, Thread, utcnow
+from backbone.runners import RunResult, ToolBridge, WakeContext, claude, command, openai_compat, webhook
+from backbone.schemas import OWNER_ID
+from backbone.services import agents as agents_svc
+from backbone.services import wake as wake_svc
+from backbone.services.events import Event
+
+if TYPE_CHECKING:
+    from backbone.hub import Hub
+
+log = logging.getLogger(__name__)
+
+RUNNERS: dict[str, Callable[[WakeContext], Awaitable[RunResult]]] = {
+    "webhook": webhook.run,
+    "command": command.run,
+    "claude": claude.run,
+    "openai": openai_compat.run,
+}
+RUN_TIMEOUT_SECONDS = 30 * 60
+EXCERPT_CHARS = 300
+HOUR = timedelta(hours=1)
+
+Key = tuple[str, str]  # (workspace, agent id)
+
+
+@dataclass
+class Pending:
+    message_ids: set[int] = field(default_factory=set)
+    thread_ids: set[int] = field(default_factory=set)
+    manual: str | None = None  # a wake the owner asked for (Test), which skips the unread check
+    handle: asyncio.TimerHandle | None = None
+
+
+class Dispatcher:
+    def __init__(self, hub: Hub, mcp: MCPServer) -> None:
+        self.hub = hub
+        self.settings = hub.settings
+        self.tools = ToolBridge(mcp)
+        self._pending: dict[Key, Pending] = {}
+        self._active: dict[Key, asyncio.Task[None]] = {}
+        self._wakeable: set[Key] = set()
+        self._sem = asyncio.Semaphore(max(1, self.settings.wake_concurrency))
+        self._listener: asyncio.Task[None] | None = None
+
+    # ---- lifecycle --------------------------------------------------------------------------------
+
+    async def start(self) -> None:
+        if not self.settings.wake_enabled:
+            return
+        await self.refresh()
+        self._listener = asyncio.create_task(self._listen(), name="backbone-dispatch")
+
+    async def stop(self) -> None:
+        for p in self._pending.values():
+            if p.handle:
+                p.handle.cancel()
+        self._pending.clear()
+        tasks = [t for t in (self._listener, *self._active.values()) if t]
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def refresh(self) -> None:
+        """Re-read which agents have a wake method; call after changing one."""
+        async with self.hub.db.session() as s:
+            rows = await s.scalars(select(Agent).where(Agent.kind == "agent"))
+            self._wakeable = {(a.workspace_id, a.id) for a in rows if wake_svc.method_of(a)}
+
+    # ---- intake -----------------------------------------------------------------------------------
+
+    async def _listen(self) -> None:
+        async with self.hub.bus.subscribe() as queue:
+            while True:
+                event = await queue.get()
+                try:
+                    self._on_event(event)
+                except Exception:
+                    log.exception("dispatch could not handle %s", event.type)
+
+    def _on_event(self, event: Event) -> None:
+        if event.type != "message.created":
+            return
+        author = event.data.get("author")
+        targets = set(event.data.get("mentions") or ())
+        if author == OWNER_ID and not targets:
+            targets = set(event.notify)
+        for agent_id in targets - {author}:
+            key = (event.workspace_id, agent_id)
+            if key in self._wakeable:
+                self._queue(key, event.data.get("thread_id"), event.data.get("message_id"))
+
+    def wake_now(self, ws: str, agent_id: str, reason: str) -> None:
+        """Wake an agent right away, even with nothing unread (the console's Test button)."""
+        self._queue((ws, agent_id), None, None, manual=reason)
+
+    def _queue(self, key: Key, thread_id: int | None, message_id: int | None, manual: str | None = None) -> None:
+        p = self._pending.setdefault(key, Pending())
+        if thread_id:
+            p.thread_ids.add(thread_id)
+        if message_id:
+            p.message_ids.add(message_id)
+        if manual:
+            p.manual = manual
+        if key in self._active:
+            return  # the running worker picks this up when its current run ends
+        if p.handle is None or manual:
+            if p.handle:
+                p.handle.cancel()
+            delay = 0 if manual else self.settings.wake_debounce_seconds
+            p.handle = asyncio.get_running_loop().call_later(delay, self._launch, key)
+
+    def _launch(self, key: Key) -> None:
+        if key not in self._active and key in self._pending:
+            self._active[key] = asyncio.create_task(self._worker(key), name=f"wake-{key[0]}-{key[1]}")
+
+    async def _worker(self, key: Key) -> None:
+        try:
+            while (p := self._pending.pop(key, None)) is not None:
+                if p.handle:
+                    p.handle.cancel()
+                async with self._sem:
+                    await self._run(key, p)
+        finally:
+            self._active.pop(key, None)
+            if key in self._pending:  # queued between the last pop and here
+                self._launch(key)
+
+    # ---- one run ----------------------------------------------------------------------------------
+
+    async def _run(self, key: Key, p: Pending) -> None:
+        ws, agent_id = key
+        try:
+            prepared = await self._prepare(ws, agent_id, p)
+        except Exception:
+            log.exception("could not prepare a wake-up for %s/%s", ws, agent_id)
+            return
+        if prepared is None:
+            return
+        ctx, method = prepared
+        await self.hub.touch(ctx.actor)  # a run is the agent at work, so it shows as on deck
+        try:
+            result = await asyncio.wait_for(RUNNERS[method](ctx), timeout=RUN_TIMEOUT_SECONDS)
+        except TimeoutError:
+            result = RunResult("failed", f"Stopped after {RUN_TIMEOUT_SECONDS // 60} minutes.")
+        except asyncio.CancelledError:
+            await self._finish(ctx.run_id, RunResult("failed", "The server stopped during the run."))
+            raise
+        except Exception as e:
+            log.exception("wake-up run %s failed", ctx.run_id)
+            result = RunResult("failed", f"{type(e).__name__}: {e}")
+        await self._finish(ctx.run_id, result)
+
+    async def _prepare(self, ws: str, agent_id: str, p: Pending) -> tuple[WakeContext, str] | None:
+        """Checks and bookkeeping before a run; None when this wake-up shouldn't happen."""
+        async with self.hub.db.session() as s:
+            agent = await s.get(Agent, (ws, agent_id))
+            if agent is None or agent.kind != "agent" or not agent.is_active or ws in self.hub.paused_workspaces:
+                return None
+            method = wake_svc.method_of(agent)
+            if not method:
+                return None
+            cfg = dict(agent.wake or {})
+            message_ids = sorted(p.message_ids)
+            if not p.manual:
+                message_ids = await _unread(s, ws, agent_id, message_ids)
+                if not message_ids:
+                    return None  # it already saw them (it was working anyway, or a previous run read them)
+            messages = await _excerpts(s, ws, message_ids)
+            threads = {m["thread_id"]: m["thread_title"] for m in messages}
+            reason = p.manual or _reason(messages)
+            run = AgentRun(
+                workspace_id=ws,
+                agent_id=agent_id,
+                method=method,
+                reason=reason[:500],
+                thread_ids=sorted(threads),
+                model=cfg.get("model", "") if method in ("claude", "openai") else "",
+            )
+            skipped = await self._over_cap(s, ws, agent_id, int(cfg.get("hourly_cap") or 12))
+            if skipped:
+                run.status, run.detail, run.finished_at = "skipped", skipped, utcnow()
+            s.add(run)
+            await s.flush()
+            wake_svc.record(s, run)
+            if skipped:
+                return None
+            ctx = WakeContext(
+                hub=self.hub,
+                tools=self.tools,
+                actor=agents_svc.actor_of(agent),
+                agent_name=agent.name,
+                config=cfg,
+                run_id=run.id,
+                reason=reason,
+                threads=[{"id": tid, "title": title} for tid, title in sorted(threads.items())],
+                messages=messages,
+            )
+        return ctx, method
+
+    async def _over_cap(self, s: AsyncSession, ws: str, agent_id: str, agent_cap: int) -> str | None:
+        if await wake_svc.runs_since(s, ws, HOUR, agent_id) >= agent_cap:
+            return f"@{agent_id} already woke {agent_cap} times this hour (its cap). The mention waits in its inbox."
+        limit = self.settings.wake_hourly_limit
+        if await wake_svc.runs_since(s, ws, HOUR) >= limit:
+            return f"This mode reached {limit} wake-ups this hour (BACKBONE_WAKE_HOURLY_LIMIT)."
+        return None
+
+    async def _finish(self, run_id: int, result: RunResult) -> None:
+        async with self.hub.db.session() as s:
+            run = await s.get(AgentRun, run_id)
+            if run is None:
+                return
+            run.status = result.status
+            run.detail = result.detail[:4000]
+            run.model = (result.model or run.model)[:64]
+            run.turns = result.turns
+            run.input_tokens = result.input_tokens
+            run.output_tokens = result.output_tokens
+            run.cache_read_tokens = result.cache_read_tokens
+            run.cache_write_tokens = result.cache_write_tokens
+            run.finished_at = utcnow()
+            wake_svc.record(s, run)
+
+
+async def _unread(s: AsyncSession, ws: str, agent_id: str, message_ids: list[int]) -> list[int]:
+    """The messages the agent hasn't read yet (its read cursor in their thread is behind them)."""
+    if not message_ids:
+        return []
+    rows = await s.execute(
+        select(Message.id)
+        .join(
+            Participant,
+            (Participant.thread_id == Message.thread_id) & (Participant.agent_id == agent_id),
+            isouter=True,
+        )
+        .where(
+            Message.workspace_id == ws,
+            Message.id.in_(message_ids),
+            (Participant.last_read_id.is_(None)) | (Participant.last_read_id < Message.id),
+        )
+    )
+    return sorted(r[0] for r in rows)
+
+
+async def _excerpts(s: AsyncSession, ws: str, message_ids: list[int]) -> list[dict[str, object]]:
+    if not message_ids:
+        return []
+    rows = await s.execute(
+        select(Message.id, Message.thread_id, Message.author_id, Message.body, Thread.title)
+        .join(Thread, Thread.id == Message.thread_id)
+        .where(Message.workspace_id == ws, Message.id.in_(message_ids))
+        .order_by(Message.id)
+    )
+    out = []
+    for mid, tid, author, body, title in rows:
+        text = " ".join(body.split())
+        out.append(
+            {
+                "id": mid,
+                "thread_id": tid,
+                "thread_title": title,
+                "author": author,
+                "excerpt": text if len(text) <= EXCERPT_CHARS else text[:EXCERPT_CHARS] + "…",
+            }
+        )
+    return out
+
+
+def _reason(messages: list[dict[str, object]]) -> str:
+    authors = sorted({f"@{m['author']}" for m in messages})
+    threads = {m["thread_id"] for m in messages}
+    who = ", ".join(authors) if authors else "Someone"
+    where = "a thread" if len(threads) == 1 else f"{len(threads)} threads"
+    return f"{who} needs you in {where} ({len(messages)} new message{'s' if len(messages) != 1 else ''})."

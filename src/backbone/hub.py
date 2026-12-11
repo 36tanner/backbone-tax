@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from typing import TYPE_CHECKING
 
 from backbone.config import Settings
 from backbone.db.engine import Database
@@ -13,6 +14,9 @@ from backbone.services import agents as agents_svc
 from backbone.services import threads as threads_svc
 from backbone.services import workspaces as workspaces_svc
 from backbone.services.events import EventBus
+
+if TYPE_CHECKING:
+    from backbone.dispatch import Dispatcher
 
 log = logging.getLogger(__name__)
 WORKSPACE_REFRESH_SECONDS = 15.0
@@ -31,6 +35,8 @@ class Hub:
         self.workspace_ids: set[str] = {DEFAULT_WORKSPACE}
         self.paused_workspaces: set[str] = set()
         self._workspaces_at = 0.0
+        # Wakes agents when they're mentioned; set by create_app (it needs the MCP server's tools).
+        self.dispatcher: Dispatcher | None = None
 
     async def start(self) -> None:
         if self.settings.auto_migrate:

@@ -30,6 +30,7 @@ from backbone.schemas import (
     ContextResult,
     Inbox,
     PostResult,
+    RunList,
     TaskDetail,
     TaskList,
     TaskOut,
@@ -38,15 +39,18 @@ from backbone.schemas import (
     ThreadList,
     ThreadOut,
     ThreadView,
+    WakeIn,
+    WakeOut,
     WorkspaceOut,
 )
 from backbone.services import agents as agents_svc
 from backbone.services import context as context_svc
 from backbone.services import tasks as tasks_svc
 from backbone.services import threads as threads_svc
+from backbone.services import wake as wake_svc
 from backbone.services import workspaces as workspaces_svc
 from backbone.services.agents import tokens_equal
-from backbone.services.errors import Forbidden
+from backbone.services.errors import Forbidden, Invalid
 
 router = APIRouter(prefix="/api/v1")
 
@@ -187,6 +191,55 @@ async def rotate_token(agent_id: str, request: Request) -> AgentCreated:
     out = await run(request, lambda s, a: agents_svc.rotate_token(s, a.workspace_id, agent_id))
     hub_of(request).token_cache.clear()
     return out
+
+
+# ---- wake-ups ------------------------------------------------------------------------------------
+
+
+@router.get("/agents/{agent_id}/wake")
+async def get_wake(agent_id: str, request: Request) -> WakeOut:
+    require_admin(request)
+    settings = hub_of(request).settings
+    return await run(request, lambda s, a: wake_svc.get_wake(s, settings, a.workspace_id, agent_id))
+
+
+@router.put("/agents/{agent_id}/wake")
+async def set_wake(agent_id: str, body: WakeIn, request: Request) -> WakeOut:
+    """How this agent is woken when it's @mentioned. method "off" keeps the settings but stops waking."""
+    require_admin(request)
+    hub = hub_of(request)
+    out = await run(request, lambda s, a: wake_svc.set_wake(s, hub.settings, a.workspace_id, agent_id, body))
+    if hub.dispatcher:
+        await hub.dispatcher.refresh()
+    return out
+
+
+@router.post("/agents/{agent_id}/wake/test", status_code=202)
+async def test_wake(agent_id: str, request: Request) -> dict[str, str]:
+    """Wake the agent now, with nothing unread, to check its setup. The run shows up in its log."""
+    actor = require_admin(request)
+    hub = hub_of(request)
+    out = await run(request, lambda s, a: wake_svc.get_wake(s, hub.settings, a.workspace_id, agent_id))
+    if not out.method or out.method == "off":
+        raise Invalid(f"@{agent_id} has no wake-up method yet.")
+    if not hub.dispatcher or not hub.settings.wake_enabled:
+        raise Invalid("Wake-ups are off on this server (BACKBONE_WAKE_ENABLED).")
+    hub.dispatcher.wake_now(
+        actor.workspace_id,
+        out.agent,
+        'The owner is testing your wake-up. Say hello in a new thread titled "Wake-up test", then stop.',
+    )
+    return {"status": "queued"}
+
+
+@router.get("/runs")
+async def list_runs(request: Request, agent: str | None = None, limit: int = Query(50, ge=1, le=200)) -> RunList:
+    require_admin(request)
+    return await run(request, lambda s, a: _runs(s, a.workspace_id, agent, limit))
+
+
+async def _runs(s: AsyncSession, ws: str, agent: str | None, limit: int) -> RunList:
+    return RunList(runs=await wake_svc.list_runs(s, ws, agent, limit))
 
 
 # ---- modes (workspaces) -------------------------------------------------------------------------

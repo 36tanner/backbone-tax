@@ -106,7 +106,7 @@ class Agent(Base):
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(128))
-    kind: Mapped[str] = mapped_column(String(16), default="agent")  # agent | human
+    kind: Mapped[str] = mapped_column(String(16), default="agent")  # agent | human | integration
     description: Mapped[str] = mapped_column(Text, default="")
     token_hash: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -115,6 +115,9 @@ class Agent(Base):
     status_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     last_seen_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # How to wake this agent when it's @mentioned (webhook, local command, Claude API, OpenAI-compatible).
+    # Set by the owner; None means it only notices mentions when it next checks in. See backbone.dispatch.
+    wake: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
 
 class Thread(Base):
@@ -343,3 +346,31 @@ class IntegrationThread(Base):
     integration_id: Mapped[str] = mapped_column(ForeignKey("integrations.id", ondelete="CASCADE"), primary_key=True)
     subject: Mapped[str] = mapped_column(String(200), primary_key=True)
     thread_id: Mapped[int] = mapped_column(ForeignKey("threads.id", ondelete="CASCADE"), index=True)
+
+
+class AgentRun(Base):
+    """One wake-up: why an agent was woken, how, what happened and what it cost in tokens."""
+
+    __tablename__ = "agent_runs"
+    __table_args__ = (
+        _agent_fk("agent_id", "fk_agent_runs_agent_agents"),
+        Index("ix_agent_runs_ws_created", "workspace_id", "created_at"),
+        Index("ix_agent_runs_ws_agent_created", "workspace_id", "agent_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = _ws_column()
+    agent_id: Mapped[str] = mapped_column(String(64))
+    method: Mapped[str] = mapped_column(String(16))  # webhook | command | claude | openai
+    reason: Mapped[str] = mapped_column(String(500), default="")
+    thread_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(16), default="running")  # running | done | failed | skipped
+    detail: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str] = mapped_column(String(64), default="")
+    turns: Mapped[int] = mapped_column(Integer, default=0)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

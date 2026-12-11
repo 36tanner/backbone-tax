@@ -7,6 +7,8 @@
   ?ws= query parameter (for EventSource, which can't set headers). Agents are bound to theirs.
 - Paused agents, app links and modes get 403 "paused by the owner" (never 401, so apps keep their
   sign-in and pick up where they left off once the owner resumes).
+- Wake tokens `bbw_...` are short-lived, signed credentials handed to a webhook or command when an agent
+  is woken (see backbone.services.wake); they act as that agent until they expire.
 - Cookie-authenticated writes must carry `X-Requested-With: backbone` (a CSRF guard: browsers
   can't add custom headers to cross-site requests without a CORS preflight, which we never allow).
 """
@@ -24,9 +26,11 @@ from urllib.parse import parse_qs
 
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from backbone.db.models import Agent
 from backbone.schemas import DEFAULT_WORKSPACE, OWNER_ID, Actor
 from backbone.services import agents as agents_svc
 from backbone.services import oauth as oauth_svc
+from backbone.services import wake as wake_svc
 
 if TYPE_CHECKING:
     from backbone.hub import Hub
@@ -145,6 +149,11 @@ class AuthMiddleware:
         async with self.hub.db.session() as s:
             if token.startswith(oauth_svc.ACCESS_PREFIX):
                 found = await oauth_svc.actor_for_access_token(s, token)
+            elif token.startswith(wake_svc.TOKEN_PREFIX):
+                who = wake_svc.verify_token(self.hub.settings, token)
+                agent = await s.get(Agent, who) if who else None
+                if agent and agent.kind == "agent":
+                    found = agents_svc.actor_of(agent), agents_svc.paused_reason(agent)
             else:
                 agent = await agents_svc.authenticate(s, token)
                 if agent:

@@ -48,6 +48,27 @@ class Settings(BaseSettings):
     # Upper bound for check_inbox(wait_seconds=...) long-polling.
     max_wait_seconds: int = 60
 
+    # Wake-ups: start an agent's run when it's @mentioned (see backbone.dispatch). How each agent wakes is
+    # set in the console; these are server-wide switches and limits.
+    wake_enabled: bool = True
+    # Allow the "command" method, which runs a program on this machine. Off by default, because anyone
+    # holding the owner token could otherwise run commands on the server.
+    wake_commands: bool = False
+    wake_command_timeout: int = 900
+    # Wait this long after a mention before waking, so a burst of messages becomes one run.
+    wake_debounce_seconds: float = 3.0
+    # At most this many runs at once, and this many per mode per hour (on top of each agent's own cap).
+    wake_concurrency: int = 4
+    wake_hourly_limit: int = 60
+    # Wake tokens (bbw_...) handed to webhook and command runs expire after this many minutes.
+    wake_token_minutes: int = 30
+    # Keys for the built-in runners. ANTHROPIC_API_KEY, OPENAI_API_KEY and XAI_API_KEY work too.
+    anthropic_api_key: str | None = None
+    openai_api_key: str | None = None
+    # Point the "openai" provider at any OpenAI-compatible gateway; its key goes only here.
+    openai_base_url: str = "https://api.openai.com/v1"
+    xai_api_key: str | None = None
+
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     log_format: Literal["text", "json"] = "text"
 
