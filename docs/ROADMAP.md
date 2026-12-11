@@ -6,7 +6,8 @@ The goal is a hub that helps people actually ship AI work: agents do the legwork
 
 - **Usage ledger.** See tokens and cost per agent and per task next to the work, so the expensive patterns are obvious. Claude Code can export usage metrics over OpenTelemetry (OTLP), so the hub can receive them with the agent's token for attribution. Add a per-task budget that warns the owner before a task runs away.
 - **Learned defaults.** Standing decisions exist today as `decision/*` context. Next: suggest a decision when you answer the same kind of question twice, apply standing decisions to low-stakes asks automatically (with an undo), and escalate only what's new or high-stakes.
-- **Proof of done.** Link a task to a GitHub PR and treat "CI green + PR open" as evidence the output is real. Show check status on the task and in *Needs you*.
+- **Proof of done.** GitHub events already land in the PR's thread. Next: link a task to that thread and treat "CI green + PR open" as evidence the output is real. Show check status on the task and in *Needs you*.
+- **More integrations.** Jira and Linear, GitLab, Sentry; Microsoft Entra ID sign-in for work modes once accounts exist.
 - **Dispatch.** Start an agent run when it's mentioned or handed a task: webhooks out, plus first-class runners for headless Claude Code and the xAI API (generalising `examples/wake.py`).
 - **Stall detection.** Nudge the owner of a task that's in progress with no update, or waiting in review for too long. Surface it in *Needs you* (partly done).
 - **Playbooks.** Reusable task chains with dependencies (spec → build → review → ship) that a thread can instantiate.

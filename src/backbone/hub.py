@@ -11,9 +11,11 @@ from backbone.db.engine import Database
 from backbone.schemas import DEFAULT_WORKSPACE, Actor, Inbox, MessageOut
 from backbone.services import agents as agents_svc
 from backbone.services import threads as threads_svc
+from backbone.services import workspaces as workspaces_svc
 from backbone.services.events import EventBus
 
 log = logging.getLogger(__name__)
+WORKSPACE_REFRESH_SECONDS = 15.0
 
 
 class Hub:
@@ -23,14 +25,30 @@ class Hub:
         self.bus = EventBus()
         self.db.on_commit = self.bus.publish
         self._last_touch: dict[str, float] = {}
-        # token hash -> (actor, expiry); cleared whenever an agent's token or status changes.
-        self.token_cache: dict[str, tuple[Actor, float]] = {}
+        # token hash -> (actor, paused reason, expiry); cleared whenever a token or pause changes.
+        self.token_cache: dict[str, tuple[Actor, str | None, float]] = {}
+        # Modes the owner can switch between, and which are paused; refreshed whenever either changes.
+        self.workspace_ids: set[str] = {DEFAULT_WORKSPACE}
+        self.paused_workspaces: set[str] = set()
+        self._workspaces_at = 0.0
 
     async def start(self) -> None:
         if self.settings.auto_migrate:
             await self.db.migrate()
         async with self.db.session() as s:
-            await agents_svc.ensure_workspace(s, DEFAULT_WORKSPACE, "Default")
+            await agents_svc.ensure_workspace(s, DEFAULT_WORKSPACE, "Personal")
+        await self.refresh_workspaces()
+
+    async def refresh_workspaces(self) -> None:
+        async with self.db.session() as s:
+            self.workspace_ids = set(await workspaces_svc.names(s))
+            self.paused_workspaces = await workspaces_svc.paused_ids(s)
+        self._workspaces_at = time.monotonic()
+
+    async def maybe_refresh_workspaces(self) -> None:
+        """Pick up modes created or paused elsewhere (the CLI, another worker) within a few seconds."""
+        if time.monotonic() - self._workspaces_at > WORKSPACE_REFRESH_SECONDS:
+            await self.refresh_workspaces()
 
     async def stop(self) -> None:
         await self.db.dispose()

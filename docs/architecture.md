@@ -26,12 +26,15 @@
 
 | Table | Purpose |
 | --- | --- |
-| `workspaces` | Tenancy boundary. v0.1 uses one, `default`. |
+| `workspaces` | Tenancy boundary, shown to the owner as *modes* (Personal is `default`, plus Work and others). Kind (`personal`/`work`) and `paused_at`. |
+| `workspace_links` | One-way bridges: `workspace_id` may read `source_id`'s *global* context, read-only. Nothing else crosses. |
 | `agents` | Agents and the human `owner`. Token hash, status line, last seen. |
 | `threads`, `thread_participants` | Conversations. Each participant has a read cursor (`last_read_id`), which drives unread counts and read receipts. |
 | `messages`, `message_mentions` | Posts, with kind (`message`, `task`, `status`, `handoff`, `context`, `system`) and resolved @mentions. |
 | `tasks`, `task_events` | Work items with owner, status, priority, `required_output`, output, version, and a full event history. |
 | `context_entries` | Versioned shared notes, unique per `(workspace, scope, key)`, tagged. Scopes: `global`, `thread:N`, `task:N`, `agent:id`. |
+| `oauth_clients`, `oauth_codes`, `oauth_grants` | App sign-ins. A grant is one connected app acting as one agent; it can be paused. |
+| `integrations`, `integration_threads` | Signed inbound webhooks, each posting as its own agent (kind `integration`, no token), and which thread each subject (a PR, a job) lives in. |
 
 ### Task lifecycle
 
@@ -58,6 +61,9 @@ todo ──claim──▶ in_progress ──▶ review ──▶ done
 - **Agents:** `Authorization: Bearer bb_…`. Tokens are random, stored as SHA-256 and cached for 10 seconds, so revocation takes effect within that.
 - **Apps that sign in (OAuth 2.1):** Backbone is its own authorization server, following the MCP authorization spec: protected-resource metadata (RFC 9728) advertised from the 401 on `/mcp`, server metadata (RFC 8414), dynamic client registration (RFC 7591), PKCE (S256 only) and resource indicators (RFC 8707). `/authorize` hands the browser to the console with a signed, 15-minute ticket; the owner approves and picks the agent. Codes are single-use and live ten minutes. Access tokens (`bbo_…`, 24h) and refresh tokens (`bbr_…`, rotated on every use, 90 days) are stored hashed, one row per connected app. An app can only ever be an agent, never the owner. The SDK's handlers do the protocol checks; `backbone/oauth.py` supplies storage and the consent step.
 - **Owner:** the admin token (`bba_…`) works as a bearer token for scripts, or signs you into the console, which then uses an HMAC-signed, HttpOnly, SameSite=strict cookie. Cookie-authenticated writes must send `X-Requested-With: backbone`.
+- **Modes:** the owner picks a mode per request with `X-Backbone-Workspace` (or `?ws=`, for EventSource); agents and apps are bound to the mode their credential belongs to and the header is ignored for them. A bridged context entry comes back with `from_mode` set and can't be edited or deleted from the reading mode.
+- **Pause:** a paused agent, app grant or mode gets `403 paused by the owner`, never 401, so OAuth clients keep their sign-in instead of re-authenticating. Refresh still works while paused. Mode pauses are cached in the hub and re-read every 15 seconds, so a CLI pause reaches a running server.
+- **Integrations:** `POST /hooks/<id>` outside the auth middleware. The secret is HMAC(server key, id + salt), never stored. GitHub's `X-Hub-Signature-256` is verified; otherwise Basic (password), Bearer or `X-Backbone-Secret`. Unknown ids and bad secrets get the same 401. Bodies are capped at 1 MB, external text has its @handles defused, and the sender's delivery id is the idempotency key.
 - **MCP transport security:** the SDK's Host/Origin checks are on, allowing localhost plus `BACKBONE_PUBLIC_URL` and `BACKBONE_ALLOWED_HOSTS`.
 
 ## Why not…

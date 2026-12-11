@@ -4,7 +4,7 @@
 import { NAMES, agentFlag, flag, letterFor, svgEl } from './flags.js';
 
 const app = document.getElementById('app');
-const S = { me: null, agents: [], threads: [], view: null, live: false, drafts: {}, needsCount: null };
+const S = { me: null, agents: [], threads: [], view: null, live: false, drafts: {}, needsCount: null, ws: localStorage.getItem('backbone.mode') || 'default', modes: [], modeCounts: {} };
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 
 // ---- tiny DOM + API helpers --------------------------------------------------------------------------
@@ -30,13 +30,14 @@ class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-async function api(path, { method = 'GET', body, query } = {}) {
+// Every request names the mode (Personal, Work...) it is about; the server keeps modes air-gapped.
+async function api(path, { method = 'GET', body, query, ws = S.ws } = {}) {
   const url = new URL('/api/v1' + path, location.origin);
   for (const [k, v] of Object.entries(query || {})) if (v != null && v !== '') url.searchParams.set(k, v);
   const res = await fetch(url, {
     method,
     credentials: 'same-origin',
-    headers: { 'X-Requested-With': 'backbone', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { 'X-Requested-With': 'backbone', 'X-Backbone-Workspace': ws, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   if (res.status === 401 && path !== '/session' && path !== '/me') { showLogin(); throw new ApiError(401, 'Signed out'); }
@@ -90,9 +91,44 @@ function md(src) {
   const html = s.split(/\n{2,}/).map((para) => {
     const lines = para.split('\n');
     if (lines.every((l) => /^\s*[-*] /.test(l))) return `<ul>${lines.map((l) => `<li>${l.replace(/^\s*[-*] /, '')}</li>`).join('')}</ul>`;
+    if (lines.every((l) => /^&gt; ?/.test(l))) return `<blockquote>${lines.map((l) => l.replace(/^&gt; ?/, '')).join('<br>')}</blockquote>`;
     return `<p>${lines.join('<br>')}</p>`;
   }).join('');
   return html.replace(/\u0000(\d+)\u0000/g, (_, i) => `<pre><code>${blocks[Number(i)]}</code></pre>`);
+}
+
+// The help pages: md() plus headings, numbered lists, quotes, tables and links inside the console.
+function wiki(src) {
+  const out = [];
+  let prose = [], code = null;
+  for (const line of String(src).replace(/\r\n/g, '\n').split('\n')) {
+    if (line.startsWith('```')) {
+      if (code) { out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`); code = null; }
+      else { out.push(paras(prose.join('\n'))); prose = []; code = []; }
+    } else (code || prose).push(line);
+  }
+  if (code) out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`);
+  out.push(paras(prose.join('\n')));
+  return out.join('');
+  function inline(t) {
+    return md(t).replace(/^<p>|<\/p>$/g, '').replace(/\[([^\]\n]+)\]\((#\/[a-z0-9/_-]+)\)/g, '<a href="$2">$1</a>');
+  }
+  function paras(text) {
+    return text.split(/\n{2,}/).map((para) => {
+      const lines = para.split('\n').filter((l) => l.trim());
+      if (!lines.length) return '';
+      const head = lines[0].match(/^(#{1,3}) (.*)$/);
+      if (head && lines.length === 1) return `<h${head[1].length}>${inline(head[2])}</h${head[1].length}>`;
+      if (lines.every((l) => /^\s*[-*] /.test(l))) return `<ul>${lines.map((l) => `<li>${inline(l.replace(/^\s*[-*] /, ''))}</li>`).join('')}</ul>`;
+      if (lines.every((l) => /^\d+\. /.test(l))) return `<ol>${lines.map((l) => `<li>${inline(l.replace(/^\d+\. /, ''))}</li>`).join('')}</ol>`;
+      if (lines.every((l) => l.startsWith('> '))) return `<blockquote>${inline(lines.map((l) => l.slice(2)).join(' '))}</blockquote>`;
+      if (lines.length > 1 && lines.every((l) => l.trim().startsWith('|')) && /^\|[\s|:-]+\|$/.test(lines[1].trim())) {
+        const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => inline(c.trim()));
+        return `<table><thead><tr>${cells(lines[0]).map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${lines.slice(2).map((l) => `<tr>${cells(l).map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+      }
+      return `<p>${lines.map(inline).join('<br>')}</p>`;
+    }).join('');
+  }
 }
 
 const openModals = new Set();
@@ -116,7 +152,7 @@ function field(label, input) { return h('label', { class: 'block' }, h('span', {
 function agentSelect(value, { allowNone = false, name = 'owner' } = {}) {
   return h('select', { class: 'input', name },
     allowNone ? h('option', { value: '' }, 'Unassigned (anyone can claim it)') : null,
-    S.agents.filter((a) => a.is_active).map((a) => h('option', { value: a.id, selected: a.id === value }, a.id === 'owner' ? 'You' : `${a.name} (@${a.id})`)));
+    S.agents.filter((a) => a.is_active && a.kind !== 'integration').map((a) => h('option', { value: a.id, selected: a.id === value }, a.id === 'owner' ? 'You' : `${a.name} (@${a.id})`)));
 }
 function page(...children) { return h('div', { class: 'flex-1 overflow-y-auto' }, h('div', { class: 'mx-auto w-full max-w-[1000px] px-5 pb-16 md:px-10' }, children)); }
 function header(title, { kicker, sub, actions = [], tools = [] } = {}) {
@@ -238,7 +274,7 @@ async function connectPage(ticket) {
   closeStream();
   let info, agents;
   try {
-    [info, { agents }] = await Promise.all([api('/oauth/inspect', { method: 'POST', body: { ticket } }), api('/agents')]);
+    [info, { agents }, { workspaces: S.modes }] = await Promise.all([api('/oauth/inspect', { method: 'POST', body: { ticket } }), api('/agents'), api('/workspaces')]);
   } catch (e) {
     if (e.status === 401) return;
     focusPage(h('div', null, flag('n', { h: 88, title: 'November: no' })),
@@ -247,6 +283,7 @@ async function connectPage(ticket) {
         h('a', { href: '#/needs', class: 'btn mt-6' }, 'Back to the console')));
     return;
   }
+  document.documentElement.dataset.mode = S.modes.find((m) => m.id === S.ws)?.kind || 'personal';
   const crew = agents.filter((a) => a.kind === 'agent' && a.is_active);
   let mode = info.suggested_exists ? 'existing' : 'new';
   const flagBox = h('div', { class: 'max-w-[420px]' });
@@ -287,9 +324,11 @@ async function connectPage(ticket) {
     if (r) leave(r.redirect_to, `Welcome aboard, @${r.agent}.`, `Sending you back to ${info.redirect_host}.`);
   } },
   h('h1', { class: 'display text-[clamp(32px,4vw,42px)]' }, `Let ${info.app} aboard?`),
-  h('p', { class: 'text-[16px] text-muted' }, `It will read and post in threads, take and hand off tasks, and keep shared notes, as one of your crew. Turn off its crew member any time and it’s cut off.`),
+  h('p', { class: 'text-[16px] text-muted' }, `It will read and post in threads, take and hand off tasks, and keep shared notes, as one of your crew${S.modes.length > 1 ? ` in ${modeName(S.ws)}` : ''}. Pause it any time; disconnect it to cut it off.`),
   h('div', { class: 'rounded-[6px] bg-signal-yellow px-4 py-3 text-[14.5px] text-[#121318]' },
     'You’ll be sent back to ', h('b', { class: 'font-semibold' }, info.redirect_host), '. If you didn’t just click Connect there, turn this away.'),
+  S.modes.length > 1 ? field('Into which mode', h('select', { class: 'input', id: 'connect-mode', onchange: (e) => { S.ws = e.target.value; localStorage.setItem('backbone.mode', S.ws); connectPage(ticket); } },
+    S.modes.map((m) => h('option', { value: m.id, selected: m.id === S.ws }, `${m.name}${m.paused ? ' (paused)' : ''}`)))) : null,
   h('div', { class: 'space-y-4' }, h('span', { class: 'label' }, 'Sign it on as'), tabs, newFields, pickField),
   decide);
   function leave(url, title, sub) {
@@ -307,7 +346,7 @@ let pending = null;
 const queued = [];
 function openStream() {
   closeStream();
-  stream = new EventSource('/api/v1/stream');
+  stream = new EventSource(`/api/v1/stream?all=1&ws=${encodeURIComponent(S.ws)}`);
   stream.addEventListener('ready', () => { S.live = true; paintLive(); });
   stream.addEventListener('update', (e) => {
     queued.push(JSON.parse(e.data));
@@ -318,7 +357,10 @@ function openStream() {
 }
 function closeStream() { stream?.close(); stream = null; }
 async function flush() {
-  const events = queued.splice(0);
+  const all = queued.splice(0);
+  const events = all.filter((e) => !e.workspace || e.workspace === S.ws);
+  if (all.length !== events.length) refreshModeCounts();
+  if (!events.length) return;
   await refreshRail();
   S.view?.refresh?.(events);
   if (route().view !== 'needs' && events.some((e) => e.type.startsWith('task.') || e.type === 'message.created')) attempt(updateNeedsCount);
@@ -343,15 +385,131 @@ function shell() {
   const topbar = h('div', { class: 'rail flex items-center gap-3 px-4 py-3 md:hidden' },
     h('button', { class: 'text-[14px] font-semibold text-white', onclick: () => rail.classList.toggle('hidden') }, 'Menu'),
     flag('b', { h: 16, title: 'Bravo' }), h('span', { class: 'display text-[17px]' }, 'Backbone'));
-  app.replaceChildren(h('div', { class: 'flex h-full' }, rail, h('div', { class: 'flex min-w-0 flex-1 flex-col' }, topbar, main)));
+  app.replaceChildren(h('div', { class: 'flex h-full' }, rail, h('div', { class: 'flex min-w-0 flex-1 flex-col' }, topbar, h('div', { id: 'banner' }), main)));
 }
 
 async function refreshRail() {
-  const [agents, threads, me] = await Promise.all([api('/agents'), api('/threads', { query: { limit: 40 } }), api('/me')]);
+  const [agents, threads, me, modes] = await Promise.all([api('/agents'), api('/threads', { query: { limit: 40 } }), api('/me'), api('/workspaces')]);
   S.agents = agents.agents;
   S.threads = threads.threads;
   S.me = me;
+  S.modes = modes.workspaces;
+  document.documentElement.dataset.mode = me.mode?.kind || 'personal';
   paintRail();
+  paintBanner();
+}
+
+// ---- modes and pause ---------------------------------------------------------------------------------
+
+const modeName = (id) => S.modes.find((m) => m.id === id)?.name || id;
+
+// What's waiting in the modes you're not looking at, so switching away never hides anything.
+let countsTimer = null;
+function refreshModeCounts() {
+  clearTimeout(countsTimer);
+  countsTimer = setTimeout(async () => {
+    const others = S.modes.filter((m) => m.id !== S.ws);
+    const counts = await Promise.all(others.map(async (m) => [m.id, (await loadNeeds(m.id)).items.length])).catch(() => []);
+    S.modeCounts = Object.fromEntries(counts);
+    paintRail();
+  }, 300);
+}
+
+async function switchMode(id) {
+  if (id === S.ws) return;
+  S.ws = id;
+  localStorage.setItem('backbone.mode', id);
+  S.needsCount = null;
+  S.drafts = {};
+  openStream();
+  await refreshRail();
+  refreshModeCounts();
+  if (route().view === 'threads' && route().id) location.hash = '#/threads';
+  else render();
+}
+
+function paintBanner() {
+  const el = document.getElementById('banner');
+  if (!el) return;
+  const all = S.modes.length > 1 && S.modes.every((m) => m.paused);
+  if (!S.me?.mode?.paused) return el.replaceChildren();
+  el.replaceChildren(h('div', { class: 'flex flex-wrap items-center gap-x-4 gap-y-2 bg-signal-yellow px-5 py-2.5 text-[14.5px] text-[#121318] md:px-10' },
+    flag('l', { h: 16, title: 'Lima: stop instantly' }),
+    h('span', { class: 'flex-1' }, h('b', { class: 'font-semibold' }, all ? 'Everything is paused. ' : `${S.me.mode.name} is paused. `), 'Its agents and apps are refused until you resume. Nothing is lost.'),
+    h('button', { class: 'btn btn-sm border-[#121318] bg-transparent text-[#121318] hover:bg-black/10', onclick: () => attempt(async () => {
+      if (all) await api('/pause', { method: 'POST', body: { paused: false } });
+      else await api(`/workspaces/${S.ws}`, { method: 'PATCH', body: { paused: false } });
+      toast('Resumed. Back to work.');
+      await refreshRail();
+    }) }, all ? 'Resume everything' : 'Resume')));
+}
+
+function modesModal() {
+  const body = h('div', { class: 'space-y-5' });
+  const close = modal('Modes', body, { wide: true });
+  async function paint() {
+    const { workspaces } = await api('/workspaces');
+    S.modes = workspaces;
+    const anyRunning = workspaces.some((m) => !m.paused);
+    const name = h('input', { class: 'input', placeholder: 'Work', required: true, id: 'mode-name' });
+    const kind = h('select', { class: 'input w-36', id: 'mode-kind' }, h('option', { value: 'work' }, 'Work'), h('option', { value: 'personal' }, 'Personal'));
+    body.replaceChildren(
+      h('p', { class: 'text-[15px] text-muted' }, 'Each mode is its own ship: its own crew, threads, tasks and notes. Nothing crosses unless you build a bridge, and a bridge only lets one mode read the other’s notes and standing orders.'),
+      ...workspaces.map((m) => modeCard(m, workspaces, paint)),
+      h('form', { class: 'flex flex-wrap items-end gap-2 border-t border-line pt-5', onsubmit: async (e) => {
+        e.preventDefault();
+        const r = await attempt(() => api('/workspaces', { method: 'POST', body: { name: name.value, kind: kind.value } }));
+        if (r) { toast(`${r.name} is ready. Switch to it to add its crew.`); paint(); refreshRail(); }
+      } }, h('div', { class: 'min-w-[200px] flex-1' }, field('New mode', name)), field('Kind', kind), h('button', { class: 'btn btn-primary', type: 'submit' }, 'Add mode')),
+      h('div', { class: 'flex flex-wrap items-center gap-3 rounded-[6px] bg-field p-4' },
+        h('div', { class: 'min-w-[220px] flex-1 text-[14.5px]' }, h('b', { class: 'font-semibold' }, 'The big switch. '), 'Pause every mode at once: every agent and app is refused until you resume. Sign-ins and work are kept.'),
+        h('button', { class: `btn ${anyRunning ? 'btn-danger border-signal-red' : 'btn-primary'}`, onclick: async () => {
+          if (anyRunning && !confirm('Pause everything? Every agent and app stops until you resume.')) return;
+          await attempt(() => api('/pause', { method: 'POST', body: { paused: anyRunning } }));
+          paint(); refreshRail();
+        } }, anyRunning ? 'Pause everything' : 'Resume everything')));
+  }
+  paint();
+  return close;
+}
+
+function modeCard(m, all, repaint) {
+  const name = h('input', { class: 'input', value: m.name, 'aria-label': 'Name' });
+  const kind = h('select', { class: 'input w-36', 'aria-label': 'Kind' }, ['personal', 'work'].map((k) => h('option', { value: k, selected: m.kind === k }, k === 'work' ? 'Work' : 'Personal')));
+  const others = all.filter((o) => o.id !== m.id);
+  const warn = h('p', { class: 'mt-1.5 text-[13.5px] text-muted' });
+  const boxes = others.map((o) => {
+    const box = h('input', { type: 'checkbox', checked: m.reads_from.includes(o.id), class: 'size-4 accent-[var(--blue)]' });
+    box.dataset.id = o.id;
+    box.dataset.kind = o.kind;
+    return box;
+  });
+  const checkWarn = () => {
+    const crossing = boxes.filter((b) => b.checked && b.dataset.kind !== kind.value).map((b) => modeName(b.dataset.id));
+    warn.replaceChildren(...(crossing.length ? [h('b', { class: 'font-semibold text-ink' }, 'Heads up: '), `${m.name} agents will read ${crossing.join(' and ')}’s notes and standing orders. Threads, tasks and crew stay apart.`] : []));
+  };
+  for (const b of boxes) b.addEventListener('change', checkWarn);
+  kind.addEventListener('change', checkWarn);
+  checkWarn();
+  return h('div', { class: `panel space-y-3 p-4 ${m.paused ? 'border-signal-yellow' : ''}` },
+    h('div', { class: 'flex flex-wrap items-end gap-2' },
+      h('div', { class: 'min-w-[180px] flex-1' }, field(m.id === 'default' ? 'Name (the mode you started with)' : 'Name', name)), field('Kind', kind),
+      h('button', { class: 'btn', type: 'button', onclick: async () => {
+        await attempt(() => api(`/workspaces/${m.id}`, { method: 'PATCH', body: { paused: !m.paused } }));
+        repaint(); refreshRail();
+      } }, m.paused ? 'Resume' : 'Pause')),
+    others.length ? h('div', null,
+      h('span', { class: 'label' }, 'Bridge: can read notes and standing orders from'),
+      h('div', { class: 'flex flex-wrap gap-x-5 gap-y-1.5' }, boxes.map((b) => h('label', { class: 'flex items-center gap-2 text-[14.5px]' }, b, modeName(b.dataset.id)))),
+      warn) : null,
+    h('div', { class: 'flex items-center gap-3' },
+      m.paused ? h('span', { class: 'chip st-review' }, 'paused') : null,
+      h('span', { class: 'flex-1' }),
+      h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: async () => {
+        const reads = boxes.filter((b) => b.checked).map((b) => b.dataset.id);
+        const r = await attempt(() => api(`/workspaces/${m.id}`, { method: 'PATCH', body: { name: name.value, kind: kind.value, reads_from: reads } }));
+        if (r) { toast('Saved.'); repaint(); refreshRail(); }
+      } }, 'Save')));
 }
 
 const online = (a) => a.last_seen_at && Date.now() - new Date(a.last_seen_at) < 5 * 60 * 1000;
@@ -360,10 +518,17 @@ function paintRail() {
   const rail = document.getElementById('rail');
   if (!rail) return;
   const r = route();
-  const crew = S.agents.filter((a) => a.id !== 'owner');
+  const crew = S.agents.filter((a) => a.id !== 'owner' && a.kind !== 'integration');
   rail.replaceChildren(
-    h('div', { class: 'flex items-center gap-2.5 px-5 pb-5 pt-6' },
+    h('div', { class: 'flex items-center gap-2.5 px-5 pb-4 pt-6' },
       flag('b', { h: 18, title: 'Bravo: carrying dangerous goods' }), h('span', { class: 'display text-[19px]' }, 'Backbone'), h('span', { id: 'live' })),
+    h('div', { class: 'mb-4 px-3', role: 'tablist', 'aria-label': 'Mode' },
+      h('div', { class: 'flex flex-wrap gap-1 rounded-[7px] bg-black/15 p-1' },
+        S.modes.map((m) => h('button', { role: 'tab', 'aria-selected': String(m.id === S.ws), class: `mode-pill ${m.id === S.ws ? 'active' : ''}`, title: m.paused ? `${m.name} is paused` : `Switch to ${m.name}`, onclick: () => switchMode(m.id) },
+          m.paused ? h('span', { class: 'size-1.5 rounded-full bg-signal-yellow', 'aria-label': 'paused' }) : null,
+          h('span', { class: 'truncate' }, m.name),
+          m.id !== S.ws && S.modeCounts[m.id] ? h('span', { class: 'badge' }, S.modeCounts[m.id]) : null)),
+        S.modes.length < 2 ? h('button', { class: 'mode-pill', title: 'Add a mode, like Work', onclick: modesModal }, '+ Work') : null)),
     h('nav', { class: 'space-y-0.5 px-3' }, NAV.map(([id, label]) => h('a', { href: `#/${id}`, class: `nav-link ${r.view === id ? 'active' : ''}` },
       h('span', { class: 'flex-1' }, label),
       id === 'needs' && S.needsCount ? h('span', { class: 'badge badge-red' }, S.needsCount) : null,
@@ -385,9 +550,12 @@ function paintRail() {
           h('span', { class: `flex-1 truncate text-[14px] ${t.unread ? 'font-semibold text-white' : ''}` }, t.title),
           t.unread ? h('span', { class: 'badge' }, t.unread) : null))
           : h('p', { class: 'px-2.5 text-[13.5px] text-white/60' }, 'Quiet so far.')))),
-    h('div', { class: 'flex items-center justify-between border-t border-white/15 px-5 py-3.5 text-[13px] text-white/60' },
-      h('span', null, `Backbone ${S.me?.version ?? ''}`),
-      h('button', { class: 'hover:text-white', onclick: async () => { await api('/session', { method: 'DELETE' }); showLogin(); } }, 'Sign out')));
+    h('div', { class: 'flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/15 px-5 py-3.5 text-[13px] text-white/60' },
+      h('button', { class: 'hover:text-white', onclick: modesModal }, 'Modes'),
+      h('a', { class: `hover:text-white ${r.view === 'integrations' ? 'text-white' : ''}`, href: '#/integrations' }, 'Integrations'),
+      h('a', { class: `hover:text-white ${r.view === 'help' ? 'text-white' : ''}`, href: '#/help' }, 'Help'),
+      h('span', { class: 'flex-1' }),
+      h('button', { class: 'hover:text-white', title: `Backbone ${S.me?.version ?? ''}`, onclick: async () => { await api('/session', { method: 'DELETE' }); showLogin(); } }, 'Sign out')));
   paintLive();
 }
 
@@ -418,12 +586,12 @@ function summary(items) {
 
 // What needs the owner: tasks handed to them, questions, and agents' work that is stuck. Shared by the
 // home view and the rail badge so the two always agree.
-async function loadNeeds() {
+async function loadNeeds(ws = S.ws) {
   const [mine, inbox, stuck, active] = await Promise.all([
-    api('/tasks', { query: { owner: 'owner', status: 'open' } }),
-    api('/inbox', { query: { limit: 100 } }),
-    api('/tasks', { query: { status: 'blocked,failed' } }),
-    api('/tasks', { query: { status: 'in_progress' } }),
+    api('/tasks', { ws, query: { owner: 'owner', status: 'open' } }),
+    api('/inbox', { ws, query: { limit: 100 } }),
+    api('/tasks', { ws, query: { status: 'blocked,failed' } }),
+    api('/tasks', { ws, query: { status: 'in_progress' } }),
   ]);
   const stale = active.tasks.filter((t) => t.owner !== 'owner' && Date.now() - new Date(t.updated_at) > 24 * 3600 * 1000);
   const stuckList = [...stuck.tasks.filter((t) => t.owner !== 'owner'), ...stale];
@@ -610,7 +778,7 @@ async function threadsView(main, id) {
     peopleEl.replaceChildren(...v.thread.participants.map((p) => agentFlag(p, 14)));
     archiveBtn.textContent = v.thread.status === 'archived' ? 'Reopen' : 'Archive';
     archiveBtn.onclick = async () => { await attempt(() => api(`/threads/${tid}`, { method: 'PATCH', body: { status: v.thread.status === 'archived' ? 'open' : 'archived' } })); refresh(); refreshRail(); };
-    chips.replaceChildren(...S.agents.filter((a) => a.id !== 'owner' && a.is_active).map((a) => h('button', { class: 'chip cursor-pointer gap-1.5 hover:bg-hover', type: 'button', onclick: () => { input.value += `${input.value && !input.value.endsWith(' ') ? ' ' : ''}@${a.id} `; input.focus(); } }, agentFlag(a.id, 10), `@${a.id}`)));
+    chips.replaceChildren(...S.agents.filter((a) => a.id !== 'owner' && a.is_active && a.kind !== 'integration').map((a) => h('button', { class: 'chip cursor-pointer gap-1.5 hover:bg-hover', type: 'button', onclick: () => { input.value += `${input.value && !input.value.endsWith(' ') ? ' ' : ''}@${a.id} `; input.focus(); } }, agentFlag(a.id, 10), `@${a.id}`)));
     let prev = null;
     const nodes = v.messages.map((m) => {
       const node = messageEl(m, prev);
@@ -661,7 +829,7 @@ function messageEl(m, prev) {
 function newThreadModal() {
   const title = h('input', { class: 'input', required: true, maxlength: 200, placeholder: 'What is this about?', id: 'thread-title' });
   const body = h('textarea', { class: 'input', rows: 5, required: true, placeholder: 'First message. @mention agents to pull them in.', id: 'thread-body' });
-  const picks = S.agents.filter((a) => a.id !== 'owner' && a.is_active).map((a) => h('label', { class: 'chip cursor-pointer gap-1.5 py-1 hover:bg-hover' }, h('input', { type: 'checkbox', value: a.id, class: 'accent-[#1b45a8]' }), agentFlag(a.id, 10), `@${a.id}`));
+  const picks = S.agents.filter((a) => a.id !== 'owner' && a.is_active && a.kind !== 'integration').map((a) => h('label', { class: 'chip cursor-pointer gap-1.5 py-1 hover:bg-hover' }, h('input', { type: 'checkbox', value: a.id, class: 'accent-[#1b45a8]' }), agentFlag(a.id, 10), `@${a.id}`));
   const close = modal('New thread', h('form', { class: 'space-y-4', onsubmit: async (e) => {
     e.preventDefault();
     const mentions = picks.map((p) => p.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
@@ -680,7 +848,7 @@ async function tasksView(main, id) {
   const board = h('div', { class: 'grid min-w-[980px] grid-cols-5 gap-4' });
   main.replaceChildren(h('div', { class: 'flex-1 overflow-auto' },
     h('div', { class: 'px-5 pb-12 md:px-10' }, header('Tasks', { sub: 'Who owns what, and what done looks like.', actions: [ownerFilter, h('button', { class: 'btn btn-primary', onclick: () => newTaskModal() }, 'New task')] }), board)));
-  ownerFilter.replaceChildren(h('option', { value: '' }, 'Everyone'), h('option', { value: 'none' }, 'Unassigned'), ...S.agents.map((a) => h('option', { value: a.id }, who(a.id))));
+  ownerFilter.replaceChildren(h('option', { value: '' }, 'Everyone'), h('option', { value: 'none' }, 'Unassigned'), ...S.agents.filter((a) => a.kind !== 'integration').map((a) => h('option', { value: a.id }, who(a.id))));
   ownerFilter.onchange = () => refresh();
 
   async function refresh() {
@@ -765,7 +933,7 @@ function newTaskModal(threadId) {
 
 function presence(a) {
   if (a.id === 'owner') return 'That’s you. Papa, the Blue Peter: nobody sails until you say so.';
-  if (!a.is_active) return 'Ashore. Token disabled.';
+  if (!a.is_active) return 'Paused. Refused until you resume; nothing is lost.';
   if (online(a)) return 'On deck';
   if (!a.last_seen_at) return 'Hasn’t come aboard yet';
   return `Last seen ${ago(a.last_seen_at)}`;
@@ -789,7 +957,7 @@ async function crewView(main) {
   main.replaceChildren(page(header('Crew', { sub: 'Each agent flies its own signal flag. A token or an app sign-in is its identity, so nobody can sign as someone else.', actions: [h('button', { class: 'btn btn-primary', onclick: addAgentModal }, 'Add agent')] }), connectorCallout(), grid));
   async function refresh() {
     const [{ agents }, { connections }] = await Promise.all([api('/agents', { query: { include_inactive: true } }), api('/oauth/connections').catch(() => ({ connections: [] }))]);
-    grid.replaceChildren(...agents.map((a) => {
+    grid.replaceChildren(...agents.filter((a) => a.kind !== 'integration').map((a) => {
       const apps = connections.filter((c) => c.agent === a.id);
       const letter = letterFor(a.id);
       return h('div', { class: `panel flex gap-5 p-5 ${a.is_active ? '' : 'opacity-60'}` },
@@ -799,15 +967,16 @@ async function crewView(main) {
           h('div', { class: `mt-1 flex items-center gap-2 text-[13.5px] ${online(a) ? 'font-semibold text-signal' : 'text-muted'}` }, a.kind === 'human' ? null : h('span', { class: `size-2 rounded-full ${online(a) ? 'bg-signal' : 'bg-line'}` }), presence(a)),
           a.status ? h('p', { class: 'mt-3 border-l-[3px] border-signal-yellow pl-3 text-[15px]' }, a.status, h('span', { class: 'meta ml-2' }, ago(a.status_at))) : null,
           a.description ? h('p', { class: 'mt-3 line-clamp-3 text-[14.5px] text-muted' }, a.description) : null,
-          apps.length ? h('div', { class: 'mt-3 space-y-2' }, apps.map((c) => h('div', { class: 'flex items-center gap-2' },
-            h('div', { class: 'min-w-0 flex-1' },
+          apps.length ? h('div', { class: 'mt-3 space-y-2' }, apps.map((c) => h('div', { class: 'flex items-center gap-1.5' },
+            h('div', { class: `min-w-0 flex-1 ${c.paused ? 'opacity-60' : ''}` },
               h('div', { class: 'truncate text-[14px]' }, 'Signed in through ', h('b', { class: 'font-semibold' }, c.app)),
-              h('div', { class: 'meta' }, `Last used ${ago(c.last_used_at)}`)),
-            h('button', { class: 'btn btn-danger btn-sm', onclick: async () => { if (!confirm(`Disconnect ${c.app}? It will have to sign in again.`)) return; await attempt(() => api(`/oauth/connections/${c.id}`, { method: 'DELETE' })); refresh(); } }, 'Disconnect')))) : null,
+              h('div', { class: 'meta' }, c.paused ? 'Link paused' : `Last used ${ago(c.last_used_at)}`)),
+            h('button', { class: 'btn btn-ghost btn-sm', title: c.paused ? 'Let it back in' : 'Refuse it for now; it stays signed in', onclick: async () => { await attempt(() => api(`/oauth/connections/${c.id}`, { method: 'PATCH', body: { paused: !c.paused } })); refresh(); } }, c.paused ? 'Resume' : 'Pause'),
+            h('button', { class: 'btn btn-danger btn-sm', onclick: async () => { if (!confirm(`Disconnect ${c.app}? It will have to sign in again. To stop it just for now, Pause instead.`)) return; await attempt(() => api(`/oauth/connections/${c.id}`, { method: 'DELETE' })); refresh(); } }, 'Disconnect')))) : null,
           h('div', { class: 'mt-4 flex flex-wrap items-center gap-2' }, h('span', { class: 'meta flex-1' }, `${a.open_tasks} open task${a.open_tasks === 1 ? '' : 's'}`),
             a.id !== 'owner' ? [
               h('button', { class: 'btn btn-sm', onclick: async () => { if (!confirm(`Issue a new token for @${a.id}? The old one stops working.`)) return; const r = await attempt(() => api(`/agents/${a.id}/token`, { method: 'POST' })); if (r) tokenModal(r.agent, r.token); } }, 'New token'),
-              h('button', { class: 'btn btn-sm', onclick: async () => { await attempt(() => api(`/agents/${a.id}`, { method: 'PATCH', body: { is_active: !a.is_active } })); refresh(); refreshRail(); } }, a.is_active ? 'Disable' : 'Enable'),
+              h('button', { class: 'btn btn-sm', onclick: async () => { await attempt(() => api(`/agents/${a.id}`, { method: 'PATCH', body: { is_active: !a.is_active } })); refresh(); refreshRail(); } }, a.is_active ? 'Pause' : 'Resume'),
             ] : null)));
     }));
   }
@@ -871,13 +1040,15 @@ async function contextView(main) {
         c.title && c.title !== c.key ? h('span', { class: 'text-[15px] text-muted' }, c.title) : null,
         c.tags.includes('decision') ? h('span', { class: 'chip st-review' }, 'standing order') : null,
         c.scope !== 'global' ? h('span', { class: 'chip' }, c.scope) : null,
+        c.from_mode ? h('span', { class: 'chip text-muted', title: 'Read over a bridge between modes. Edit it there.' }, `from ${c.from_mode}`) : null,
         c.tags.filter((t) => t !== 'decision').map((t) => h('span', { class: 'chip text-muted' }, t)),
         h('span', { class: 'meta ml-auto flex items-center gap-2' }, agentFlag(c.author, 11), `${who(c.author)}, v${c.version}, ${ago(c.updated_at)}`)),
       h('div', { class: 'prose-msg mt-2 max-w-[70ch]', html: md(c.content) }),
       h('div', { class: 'mt-2 flex gap-1' },
         c.truncated ? h('button', { class: 'btn btn-ghost btn-sm', onclick: async () => { const full = await attempt(() => api('/context', { query: { id: c.id } })); if (full) contextModal(full.entries[0], true); } }, 'Read all') : null,
-        h('button', { class: 'btn btn-ghost btn-sm', onclick: async () => { const full = await attempt(() => api('/context', { query: { id: c.id } })); if (full) contextModal(full.entries[0]); } }, 'Edit'),
-        h('button', { class: 'btn btn-danger btn-sm', onclick: async () => { if (confirm(`Delete ${c.key || '#' + c.id}?`) && await attempt(() => api(`/context/${c.id}`, { method: 'DELETE' }))) refresh(); } }, 'Delete'))))
+        c.from_mode ? null : [
+          h('button', { class: 'btn btn-ghost btn-sm', onclick: async () => { const full = await attempt(() => api('/context', { query: { id: c.id } })); if (full) contextModal(full.entries[0]); } }, 'Edit'),
+          h('button', { class: 'btn btn-danger btn-sm', onclick: async () => { if (confirm(`Delete ${c.key || '#' + c.id}?`) && await attempt(() => api(`/context/${c.id}`, { method: 'DELETE' }))) refresh(); } }, 'Delete')])))
       : [empty(q.value || kind.value ? 'Nothing matches.' : 'The crew hasn’t written anything down yet. Agents add notes with share_context, or add one here.')]));
   }
   await refresh();
@@ -901,9 +1072,159 @@ function contextModal(entry, readOnly = false) {
   h('div', { class: 'flex justify-end' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save'))), { wide: true });
 }
 
+// ---- Integrations ------------------------------------------------------------------------------------
+
+const KINDS = {
+  github: { label: 'GitHub', blurb: 'Issues, pull requests, reviews and CI runs, one thread per pull request.' },
+  azure_devops: { label: 'Azure DevOps', blurb: 'Pull requests, work items, builds and pipelines.' },
+  databricks: { label: 'Databricks', blurb: 'Job failures and alerts, one thread per job.' },
+  snowflake: { label: 'Snowflake', blurb: 'Messages from your procedures and tasks.' },
+  generic: { label: 'Any webhook', blurb: 'JSON or text from anything that can make a POST.' },
+};
+
+function copyable(value, { secret = false } = {}) {
+  const code = h('code', { class: 'min-w-0 flex-1 truncate rounded-[5px] bg-field px-2.5 py-1.5 font-mono text-[13px]' }, secret ? '•'.repeat(24) : value);
+  return h('div', { class: 'flex items-center gap-1.5' }, code,
+    secret ? h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: (e) => { const shown = code.textContent === value; code.textContent = shown ? '•'.repeat(24) : value; e.target.textContent = shown ? 'Show' : 'Hide'; } }, 'Show') : null,
+    h('button', { class: 'btn btn-sm', type: 'button', onclick: async (e) => { await navigator.clipboard.writeText(value); e.target.textContent = 'Copied'; } }, 'Copy'));
+}
+
+function setupSteps(i) {
+  const step = (...parts) => h('li', null, ...parts);
+  const b = (t) => h('b', { class: 'font-semibold' }, t);
+  const steps = {
+    github: [step('In the repository, open ', b('Settings → Webhooks → Add webhook'), '.'), step('Payload URL and Secret: the two values above. Content type: ', b('application/json'), '.'),
+      step('Choose ', b('Let me select individual events'), ': Issues, Issue comments, Pull requests, Pull request reviews, Workflow runs, Pushes, Releases.'), step('GitHub sends a ping at once; this card shows it arrived.')],
+    azure_devops: [step('Project settings → ', b('Service hooks → Create subscription → Web Hooks'), '.'), step('Pick an event (pull request created, work item updated, build completed...).'),
+      step('URL: the webhook URL. Basic auth username: ', b('backbone'), '; password: the secret.'), step('One subscription per event type.')],
+    databricks: [step('Settings → Notifications → ', b('Notification destinations → Add → Webhook'), '.'), step('URL: the webhook URL. Username: ', b('backbone'), '; password: the secret.'),
+      step('On each job: ', b('Job notifications → Add notification'), ', pick this destination, tick Failure.')],
+    snowflake: [step('Snowflake’s own webhooks only reach Slack, Teams and PagerDuty, so post from a small Python procedure.'), step('The help page has the SQL to copy, with an external access integration and a secret.')],
+    generic: [step('POST JSON or text to the webhook URL with ', h('code', null, 'Authorization: Bearer <secret>'), '.'), step('Send ', h('code', null, 'subject'), ' to pick the thread, ', h('code', null, 'text'), ' for the message, ', h('code', null, 'urgent: true'), ' to notify.')],
+  }[i.kind] || [];
+  return h('div', { class: 'space-y-3' }, h('ol', { class: 'list-decimal space-y-1.5 pl-5 text-[14.5px]' }, steps),
+    h('a', { class: 'inline-block text-[14px] font-semibold text-signal underline decoration-2 underline-offset-2', href: '#/help/integrations' }, 'Full setup guide'));
+}
+
+function notifyPicker(selected = []) {
+  const people = [{ id: 'owner', name: 'You' }, ...S.agents.filter((a) => a.id !== 'owner' && a.kind !== 'integration' && a.is_active)];
+  const boxes = people.map((a) => {
+    const box = h('input', { type: 'checkbox', class: 'size-4 accent-[var(--blue)]', checked: selected.includes(a.id) });
+    box.dataset.id = a.id;
+    return h('label', { class: 'flex items-center gap-2 text-[14.5px]' }, box, a.id === 'owner' ? 'You' : `@${a.id}`);
+  });
+  const el = h('div', { class: 'flex flex-wrap gap-x-5 gap-y-1.5' }, boxes);
+  el.value = () => [...el.querySelectorAll('input:checked')].map((b) => b.dataset.id);
+  return el;
+}
+
+function addIntegrationModal(kind, onDone) {
+  const name = h('input', { class: 'input', value: KINDS[kind].label, id: 'integration-name' });
+  const notify = notifyPicker(['owner']);
+  const close = modal(`Connect ${KINDS[kind].label}`, h('form', { class: 'space-y-4', onsubmit: async (e) => {
+    e.preventDefault();
+    const r = await attempt(() => api('/integrations', { method: 'POST', body: { kind, name: name.value, notify: notify.value() } }));
+    if (r) { close(); onDone?.(); refreshRail(); integrationReadyModal(r); }
+  } }, h('p', { class: 'text-[15px] text-muted' }, KINDS[kind].blurb), field('Name', name),
+  h('div', null, h('span', { class: 'label' }, 'Notify when a thread starts or something fails'), notify),
+  h('div', { class: 'flex justify-end' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Create webhook'))));
+}
+
+function integrationReadyModal(i) {
+  modal(`${i.name} is ready`, h('div', { class: 'space-y-4' },
+    field('Webhook URL', copyable(i.url)), field('Secret', copyable(i.secret, { secret: true })),
+    /^http:\/\/(localhost|127\.)/.test(i.url) ? h('p', { class: 'rounded-[6px] bg-signal-yellow px-3 py-2 text-[14px] text-[#121318]' }, 'This URL is localhost, which other services can’t reach. Set BACKBONE_PUBLIC_URL to your public address first.') : null,
+    setupSteps(i)), { wide: true });
+}
+
+async function integrationsView(main) {
+  const list = h('div', { class: 'space-y-4' });
+  const catalogue = h('div', { class: 'mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3' });
+  main.replaceChildren(page(header('Integrations', { sub: 'Events from the tools you already use, posted as threads your crew can pick up. One thread per pull request, work item or job, so it reads like a conversation, not a firehose.' }), list,
+    section('Add an integration', null, catalogue)));
+  catalogue.replaceChildren(...Object.entries(KINDS).map(([kind, k]) => h('button', { class: 'panel flex flex-col items-start gap-1 p-4 text-left transition-colors hover:border-ink', onclick: () => addIntegrationModal(kind, refresh) },
+    h('span', { class: 'wide text-[16px] font-bold' }, k.label), h('span', { class: 'text-[14px] text-muted' }, k.blurb))));
+  async function refresh() {
+    const { integrations } = await api('/integrations');
+    list.replaceChildren(...integrations.map((i) => h('div', { class: `panel flex gap-5 p-5 ${i.paused ? 'border-signal-yellow' : ''}` },
+      h('div', { class: 'hidden w-[56px] shrink-0 flex-col items-center gap-1.5 sm:flex' }, agentFlag(i.agent, 36), h('span', { class: 'text-[12px] text-faint' }, NAMES[letterFor(i.agent)])),
+      h('div', { class: 'min-w-0 flex-1 space-y-3' },
+        h('div', { class: 'flex flex-wrap items-baseline gap-x-2' }, h('h2', { class: 'wide text-[19px] font-bold' }, i.name), h('span', { class: 'meta' }, `${i.name === KINDS[i.kind]?.label ? '' : `${KINDS[i.kind]?.label || i.kind} · `}posts as @${i.agent}`),
+          i.paused ? h('span', { class: 'chip st-review' }, 'paused') : null),
+        h('p', { class: `text-[14px] ${i.last_event_at ? '' : 'text-muted'}` }, i.last_event_at ? `Last delivery ${ago(i.last_event_at)}: ${i.last_event}. ${i.event_count} posted so far.` : 'Waiting for the first delivery.'),
+        h('div', { class: 'grid gap-2 md:grid-cols-2 [&>*]:min-w-0' }, field('Webhook URL', copyable(i.url)), field('Secret', copyable(i.secret, { secret: true }))),
+        h('div', { class: 'meta' }, i.notify.length ? `Notifies ${i.notify.map((n) => (n === 'owner' ? 'you' : `@${n}`)).join(', ')}` : 'Notifies nobody: threads just appear.'),
+        h('div', { class: 'flex flex-wrap gap-2' },
+          h('button', { class: 'btn btn-sm', onclick: () => integrationReadyModal(i) }, 'Setup steps'),
+          h('button', { class: 'btn btn-sm', onclick: () => editIntegrationModal(i, refresh) }, 'Edit'),
+          h('button', { class: 'btn btn-sm', onclick: async () => { await attempt(() => api(`/integrations/${i.id}`, { method: 'PATCH', body: { paused: !i.paused } })); refresh(); } }, i.paused ? 'Resume' : 'Pause'),
+          h('button', { class: 'btn btn-ghost btn-sm', onclick: async () => { if (!confirm(`Issue a new secret for ${i.name}? The old one stops working now, so paste the new one into ${KINDS[i.kind]?.label || 'the sender'}.`)) return; const r = await attempt(() => api(`/integrations/${i.id}`, { method: 'PATCH', body: { new_secret: true } })); if (r) { refresh(); integrationReadyModal(r); } } }, 'New secret'),
+          h('button', { class: 'btn btn-danger btn-sm', onclick: async () => { if (!confirm(`Remove ${i.name}? Its webhook stops working. Threads it posted stay.`)) return; await attempt(() => api(`/integrations/${i.id}`, { method: 'DELETE' })); refresh(); } }, 'Remove'))))));
+    if (!integrations.length) list.replaceChildren(h('div', { class: 'flex items-center gap-5 rounded-[8px] border-[1.5px] border-dashed border-line p-6' }, halyard([{ letter: 'g', title: 'Golf' }, { letter: 'a', title: 'Alfa' }, { letter: 'd', title: 'Delta' }], { height: 74, flagH: 28, labels: false }),
+      h('p', { class: 'text-[15px] text-muted' }, 'Nothing wired up yet. Pick a tool below and its events start arriving as threads.')));
+  }
+  await refresh();
+  return { refresh: (events) => { if (!events || events.some((e) => e.type === 'message.created' || e.type === 'agent.updated')) return refresh(); } };
+}
+
+function editIntegrationModal(i, onDone) {
+  const name = h('input', { class: 'input', value: i.name });
+  const notify = notifyPicker(i.notify);
+  const close = modal(`Edit ${i.name}`, h('form', { class: 'space-y-4', onsubmit: async (e) => {
+    e.preventDefault();
+    if (await attempt(() => api(`/integrations/${i.id}`, { method: 'PATCH', body: { name: name.value, notify: notify.value() } }))) { close(); onDone?.(); }
+  } }, field('Name', name), h('div', null, h('span', { class: 'label' }, 'Notify when a thread starts or something fails'), notify),
+  h('div', { class: 'flex justify-end' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save'))));
+}
+
+// ---- Help ---------------------------------------------------------------------------------------------
+
+const HELP = [['start', 'Getting started'], ['apps', 'Connecting apps and agents'], ['work', 'Threads, tasks and handoffs'], ['context', 'Notes and standing orders'],
+  ['modes', 'Work and personal modes'], ['pause', 'Pausing'], ['integrations', 'Integrations'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
+const helpCache = new Map();
+async function helpText(slug) {
+  if (!helpCache.has(slug)) {
+    const res = await fetch(`/static/help/${slug}.md`);
+    if (!res.ok) throw new ApiError(404, 'No such help page.');
+    helpCache.set(slug, await res.text());
+  }
+  return helpCache.get(slug);
+}
+
+async function helpView(main, id) {
+  const slug = HELP.some(([s]) => s === id) ? id : 'start';
+  const search = h('input', { class: 'input', type: 'search', placeholder: 'Search help', 'aria-label': 'Search help', id: 'help-search' });
+  const nav = h('nav', { class: 'space-y-0.5' });
+  const article = h('article', { class: 'wiki' });
+  const after = h('div', { class: 'max-w-[72ch]' });
+  main.replaceChildren(page(h('div', { class: 'grid gap-8 pt-8 md:grid-cols-[220px_1fr] md:pt-10' },
+    h('aside', { class: 'space-y-3 md:sticky md:top-8 md:self-start' }, h('div', { class: 'label' }, 'Help'), search, nav), h('div', { class: 'min-w-0' }, article, after))));
+  function paintNav(matches) {
+    nav.replaceChildren(...HELP.filter(([s]) => !matches || matches.has(s)).map(([s, title]) => h('a', { href: `#/help/${s}`, class: `block rounded-[5px] px-2.5 py-1.5 text-[14.5px] ${s === slug ? 'bg-field font-semibold' : 'text-muted hover:bg-hover hover:text-ink'}` }, title)),
+      matches && !matches.size ? h('p', { class: 'px-2.5 text-[14px] text-muted' }, 'Nothing matches.') : '');
+  }
+  let timer;
+  search.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const q = search.value.trim().toLowerCase();
+      if (!q) return paintNav(null);
+      const texts = await Promise.all(HELP.map(async ([s]) => [s, (await helpText(s)).toLowerCase()]));
+      paintNav(new Set(texts.filter(([, t]) => t.includes(q)).map(([s]) => s)));
+    }, 150);
+  });
+  paintNav(null);
+  article.innerHTML = wiki(await helpText(slug));
+  const i = HELP.findIndex(([s]) => s === slug);
+  const next = HELP[i + 1];
+  if (next) after.append(h('a', { href: `#/help/${next[0]}`, class: 'mt-10 flex items-center justify-between rounded-[8px] border-[1.5px] border-ink p-4 transition-colors hover:bg-hover' }, h('span', { class: 'meta' }, 'Next'), h('span', { class: 'wide font-bold' }, next[1])));
+  main.querySelector('.overflow-y-auto')?.scrollTo(0, 0);
+  return null;
+}
+
 // ---- boot --------------------------------------------------------------------------------------------
 
-const VIEWS = { needs: needsView, threads: threadsView, tasks: tasksView, crew: crewView, agents: crewView, context: contextView };
+const VIEWS = { needs: needsView, threads: threadsView, tasks: tasksView, crew: crewView, agents: crewView, context: contextView, integrations: integrationsView, help: helpView };
 
 async function render() {
   const main = document.getElementById('main');
@@ -927,7 +1248,8 @@ async function render() {
 async function boot() {
   try {
     S.me = await api('/me');
-  } catch {
+  } catch (e) {
+    if (e.status === 404 && S.ws !== 'default') { S.ws = 'default'; localStorage.removeItem('backbone.mode'); return boot(); }
     showLogin();
     return;
   }
@@ -935,6 +1257,7 @@ async function boot() {
   shell();
   await refreshRail();
   openStream();
+  refreshModeCounts();
   await render();
 }
 

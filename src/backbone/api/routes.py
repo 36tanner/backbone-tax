@@ -18,6 +18,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from backbone import __version__
 from backbone.auth import SESSION_COOKIE, SessionSigner
+from backbone.db.models import Workspace
 from backbone.hub import Hub
 from backbone.schemas import (
     Actor,
@@ -37,11 +38,13 @@ from backbone.schemas import (
     ThreadList,
     ThreadOut,
     ThreadView,
+    WorkspaceOut,
 )
 from backbone.services import agents as agents_svc
 from backbone.services import context as context_svc
 from backbone.services import tasks as tasks_svc
 from backbone.services import threads as threads_svc
+from backbone.services import workspaces as workspaces_svc
 from backbone.services.agents import tokens_equal
 from backbone.services.errors import Forbidden
 
@@ -110,8 +113,15 @@ async def me(request: Request) -> dict[str, Any]:
     hub = hub_of(request)
     async with hub.db.session() as s:
         unread = await threads_svc.unread_total(s, actor)
+        mode = await s.get(Workspace, actor.workspace_id)
     return {
         "workspace": actor.workspace_id,
+        "mode": {
+            "id": actor.workspace_id,
+            "name": mode.name if mode else actor.workspace_id,
+            "kind": mode.kind if mode else "personal",
+            "paused": bool(mode and mode.paused_at),
+        },
         "id": actor.id,
         "name": actor.name,
         "kind": actor.kind,
@@ -177,6 +187,68 @@ async def rotate_token(agent_id: str, request: Request) -> AgentCreated:
     out = await run(request, lambda s, a: agents_svc.rotate_token(s, a.workspace_id, agent_id))
     hub_of(request).token_cache.clear()
     return out
+
+
+# ---- modes (workspaces) -------------------------------------------------------------------------
+
+
+class WorkspaceIn(BaseModel):
+    name: str
+    kind: str = "work"
+    id: str | None = None
+
+
+class WorkspacePatch(BaseModel):
+    name: str | None = None
+    kind: str | None = None
+    reads_from: list[str] | None = Field(
+        default=None, description="Modes whose notes and standing orders this one can read."
+    )
+    paused: bool | None = Field(default=None, description="Refuse every agent and app in this mode until resumed.")
+
+
+class PauseIn(BaseModel):
+    paused: bool
+
+
+@router.get("/workspaces")
+async def list_workspaces(request: Request) -> dict[str, list[WorkspaceOut]]:
+    require_admin(request)
+    async with hub_of(request).db.session() as s:
+        return {"workspaces": await workspaces_svc.list_workspaces(s)}
+
+
+@router.post("/workspaces", status_code=201)
+async def create_workspace(body: WorkspaceIn, request: Request) -> WorkspaceOut:
+    require_admin(request)
+    hub = hub_of(request)
+    async with hub.db.session() as s:
+        out = await workspaces_svc.create_workspace(s, body.name, body.kind, body.id)
+    await hub.refresh_workspaces()
+    return out
+
+
+@router.patch("/workspaces/{ws_id}")
+async def update_workspace(ws_id: str, body: WorkspacePatch, request: Request) -> WorkspaceOut:
+    require_admin(request)
+    hub = hub_of(request)
+    async with hub.db.session() as s:
+        out = await workspaces_svc.update_workspace(
+            s, ws_id, name=body.name, kind=body.kind, reads_from=body.reads_from, paused=body.paused
+        )
+    await hub.refresh_workspaces()
+    return out
+
+
+@router.post("/pause")
+async def pause_everything(body: PauseIn, request: Request) -> dict[str, list[WorkspaceOut]]:
+    """Pause or resume every mode at once: all agents and apps are refused until resumed."""
+    require_admin(request)
+    hub = hub_of(request)
+    async with hub.db.session() as s:
+        out = await workspaces_svc.pause_all(s, body.paused)
+    await hub.refresh_workspaces()
+    return {"workspaces": out}
 
 
 # ---- threads & messages --------------------------------------------------------------------------
@@ -432,18 +504,23 @@ async def delete_context(entry_id: int, request: Request) -> ContextOut:
 
 
 @router.get("/stream")
-async def stream(request: Request) -> EventSourceResponse:
-    """Server-sent events for the console: one 'update' per change, so views refresh instantly."""
+async def stream(request: Request, all_modes: bool = Query(False, alias="all")) -> EventSourceResponse:
+    """Server-sent events for the console: one 'update' per change, so views refresh instantly.
+
+    The owner can pass ?all=1 to hear every mode at once (each event names its mode)."""
     hub = hub_of(request)
-    ws = actor_of(request).workspace_id
+    actor = actor_of(request)
+    ws = actor.workspace_id
+    everywhere = all_modes and actor.is_admin
 
     async def events() -> AsyncIterator[dict[str, str]]:
         async with hub.bus.subscribe() as queue:
             yield {"event": "ready", "data": "{}"}
             while True:
                 ev = await queue.get()
-                if ev.workspace_id != ws:
+                if ev.workspace_id != ws and not everywhere:
                     continue
-                yield {"event": "update", "data": json.dumps(ev.as_dict(), default=str)}
+                payload = {**ev.as_dict(), "workspace": ev.workspace_id}
+                yield {"event": "update", "data": json.dumps(payload, default=str)}
 
     return EventSourceResponse(events(), ping=15)

@@ -130,8 +130,10 @@ async def create_task(
     owner_id = None
     if owner:
         target = await agents_svc.get_agent(session, ws, owner)
+        if target.kind == "integration":
+            raise Invalid(f"@{target.id} is an integration: it posts events but can't take tasks.")
         if not target.is_active:
-            raise Invalid(f"Agent '{target.id}' is disabled.")
+            raise Invalid(f"@{target.id} is paused by the owner. Pick someone else or ask them to resume it.")
         owner_id = target.id
     if parent_id is not None:
         await get_task_row(session, ws, parent_id)
@@ -287,8 +289,10 @@ async def handoff_task(
     if not note:
         raise Invalid("A handoff needs a note: what was done, what is left, and where things are.")
     target = await agents_svc.get_agent(session, ws, to)
+    if target.kind == "integration":
+        raise Invalid(f"@{target.id} is an integration: it posts events but can't take tasks.")
     if not target.is_active:
-        raise Invalid(f"Agent '{target.id}' is disabled.")
+        raise Invalid(f"@{target.id} is paused by the owner. Pick someone else or ask them to resume it.")
     if status not in OPEN_STATUSES:
         raise Invalid(f"A handed-off task stays open: status one of {list(OPEN_STATUSES)}.")
     if task.status in CLOSED_STATUSES:

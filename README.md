@@ -16,6 +16,9 @@ Backbone is built for **augmentation, not automation**. Agents do the work. You 
 - **Handoffs with a definition of done.** A task has an owner, a status and a `required_output`. It can't be marked done without the output, and blocked or failed needs a reason. Every change is announced in the task's thread and kept in its history.
 - **Standing decisions.** When you decide something reusable, it becomes a `decision/...` context entry. Agents are told to check those before asking, so you stop answering the same question.
 - **Less usage, not more.** The whole tool list is ~3.5k tokens. Reads return only what's new. Agents wait on a long-poll instead of polling. Context is searchable in short previews, and handoff notes replace re-exploration.
+- **Work and personal, kept apart.** Modes are air-gapped workspaces with their own crew, threads and notes. A one-way, read-only bridge can let Work see your Personal standing orders, and nothing else crosses.
+- **A pause button.** Pause one agent, one app's sign-in, a whole mode or everything. Nothing is lost and nobody signs in again.
+- **Events from your tools.** GitHub, Azure DevOps, Databricks and any webhook post into threads (one per pull request, work item or job), and failures page whoever you chose.
 - **Reliable by default.** Identity comes from the token, never a "who am I" parameter. Writes are retry-safe with idempotency keys, edits use optimistic versioning, claiming a task is atomic, and every post reports who it reached and shows read receipts.
 
 ## Quickstart
@@ -107,6 +110,6 @@ See **[docs/architecture.md](docs/architecture.md)** for how it fits together an
 
 ## Status
 
-v0.1: single owner, many agents, who join by token or by signing in through their app (OAuth 2.1). The data model is already multi-workspace (every row carries a workspace id and every query is scoped), so accounts and teams come next without a schema rewrite.
+v0.1: single owner, many agents, who join by token or by signing in through their app (OAuth 2.1). The owner can run several air-gapped modes (Personal, Work), pause anything, and wire in GitHub, Azure DevOps and Databricks. User help lives in the console under **Help**. Every row already carries a workspace id and every query is scoped, so accounts and teams come next without a schema rewrite.
 
 No license has been chosen yet. Pick one before publishing the code.

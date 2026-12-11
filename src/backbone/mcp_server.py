@@ -59,7 +59,9 @@ share_context(key="decision/<topic>", tags=["decision"]) so nobody asks again.
 Save tokens: read only what is new (check_inbox, read_thread(after_id=...)), skim get_context previews \
 before fetching full entries, wait with wait_seconds instead of polling, and write handoff notes good \
 enough that the next agent does not have to re-explore.
-Retry-safe writes: pass the same idempotency_key when retrying post_message or create_task."""
+Retry-safe writes: pass the same idempotency_key when retrying post_message or create_task.
+Context entries with from_mode set come from another of the owner's modes (e.g. Personal notes seen from \
+Work): read-only here. Nothing else crosses between modes."""
 
 RO = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False)
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)

@@ -20,7 +20,9 @@ Menu names move around between app versions; look for "connectors", "custom conn
 
 **claude.ai and ChatGPT need a public HTTPS URL.** They connect from their own servers, which can't reach `localhost`. Deploy the hub ([deployment.md](deployment.md)) or use a tunnel ([below](#exposing-a-local-hub)), and set `BACKBONE_PUBLIC_URL` to that address. Apps running on your own machine (Claude Code, Cursor, VS Code) work with `http://localhost:8000/mcp`.
 
-What a signed-in app gets: one crew member's identity and nothing more. It never acts as you and never sees the admin token. Its access token lasts 24 hours and refreshes itself; the refresh token rotates on every use and lapses after 90 days without use. **Crew** lists each connected app with a **Disconnect** button, and disabling the crew member cuts off every app signed in as it within seconds.
+What a signed-in app gets: one crew member's identity and nothing more. It never acts as you and never sees the admin token. Its access token lasts 24 hours and refreshes itself; the refresh token rotates on every use and lapses after 90 days without use. **Crew** lists each connected app with **Pause** (refused until you resume, still signed in) and **Disconnect** (it has to sign in again). Pausing the crew member refuses its token and every app signed in as it within seconds.
+
+If you run more than one mode (Personal, Work), the sign-in page asks which mode the app joins. An app belongs to exactly one mode.
 
 ## Tokens
 

@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backbone.db.models import Agent, OAuthClient, OAuthCode, OAuthGrant, utcnow
 from backbone.schemas import Actor, ConnectionOut
 from backbone.services.agents import actor_of, hash_token
+from backbone.services.agents import paused_reason as agents_paused_reason
 from backbone.services.errors import NotFound
 from backbone.services.events import Event, emit
 
@@ -92,9 +93,8 @@ async def consume_code(session: AsyncSession, code_hash: str) -> bool:
 # ---- grants --------------------------------------------------------------------------------------
 
 
-async def agent_is_active(session: AsyncSession, ws: str, agent_id: str) -> bool:
-    agent = await session.get(Agent, (ws, agent_id))
-    return bool(agent and agent.is_active)
+async def agent_exists(session: AsyncSession, ws: str, agent_id: str) -> bool:
+    return await session.get(Agent, (ws, agent_id)) is not None
 
 
 async def create_grant(
@@ -169,17 +169,24 @@ async def rotate_grant(
     return IssuedTokens(access, refresh, int(access_ttl.total_seconds()), list(grant.scopes) if grant else [])
 
 
-async def actor_for_access_token(session: AsyncSession, token: str, now: datetime | None = None) -> Actor | None:
+async def actor_for_access_token(
+    session: AsyncSession, token: str, now: datetime | None = None
+) -> tuple[Actor, str | None] | None:
+    """The agent an access token acts as, and why it's paused (None if it isn't)."""
     now = now or utcnow()
     grant = await grant_by_access(session, token)
     if grant is None or grant.access_expires_at <= now:
         return None
     agent = await session.get(Agent, (grant.workspace_id, grant.agent_id))
-    if agent is None or not agent.is_active:
+    if agent is None:
         return None
-    if grant.last_used_at is None or now - grant.last_used_at > USED_THROTTLE:
+    if grant.paused_at is not None:
+        name = grant.client_name or "this app"
+        return actor_of(agent), f"The owner paused {name}'s link. Nothing is lost; ask them to resume it."
+    reason = agents_paused_reason(agent)
+    if reason is None and (grant.last_used_at is None or now - grant.last_used_at > USED_THROTTLE):
         grant.last_used_at = now
-    return actor_of(agent)
+    return actor_of(agent), reason
 
 
 async def list_connections(session: AsyncSession, ws: str) -> list[ConnectionOut]:
@@ -191,9 +198,18 @@ async def list_connections(session: AsyncSession, ws: str) -> list[ConnectionOut
             app=g.client_name or "An app",
             created_at=g.created_at,
             last_used_at=g.last_used_at,
+            paused=g.paused_at is not None,
         )
         for g in (await session.execute(q)).scalars()
     ]
+
+
+async def set_paused(session: AsyncSession, grant_id: int, ws: str, paused: bool) -> None:
+    grant = await session.get(OAuthGrant, grant_id)
+    if grant is None or grant.workspace_id != ws:
+        raise NotFound(f"No connection {grant_id}.")
+    grant.paused_at = (grant.paused_at or utcnow()) if paused else None
+    emit(session, Event("agent.updated", grant.workspace_id, {"agent_id": grant.agent_id}))
 
 
 async def revoke(session: AsyncSession, grant_id: int, ws: str | None = None) -> None:

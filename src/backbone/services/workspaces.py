@@ -1,0 +1,117 @@
+"""Modes (workspaces) and the one-way bridges between them.
+
+Each mode is air-gapped: its own agents, threads, tasks and context. A bridge lets one mode's
+agents read another mode's global context (notes and standing orders), read-only. Nothing else
+ever crosses: no threads, no tasks, no agents, no scoped context.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backbone.db.models import Workspace, WorkspaceLink, utcnow
+from backbone.schemas import WorkspaceOut
+from backbone.services.agents import WORKSPACE_ID_RE, ensure_workspace
+from backbone.services.errors import Conflict, Invalid, NotFound
+
+KINDS = {"personal", "work"}
+MAX_WORKSPACES = 12
+
+
+async def sources_for(session: AsyncSession, ws: str) -> list[str]:
+    """The modes whose global context `ws` may read."""
+    q = select(WorkspaceLink.source_id).where(WorkspaceLink.workspace_id == ws)
+    return list((await session.execute(q)).scalars())
+
+
+async def names(session: AsyncSession) -> dict[str, str]:
+    return dict((await session.execute(select(Workspace.id, Workspace.name))).all())
+
+
+async def paused_ids(session: AsyncSession) -> set[str]:
+    return set((await session.execute(select(Workspace.id).where(Workspace.paused_at.is_not(None)))).scalars())
+
+
+def _out(w: Workspace, reads_from: Sequence[str]) -> WorkspaceOut:
+    return WorkspaceOut(
+        id=w.id, name=w.name, kind=w.kind, reads_from=sorted(reads_from), paused=w.paused_at is not None
+    )
+
+
+async def list_workspaces(session: AsyncSession) -> list[WorkspaceOut]:
+    rows = (await session.execute(select(Workspace).order_by(Workspace.created_at, Workspace.id))).scalars().all()
+    links = (await session.execute(select(WorkspaceLink))).scalars().all()
+    reads: dict[str, list[str]] = {}
+    for link in links:
+        reads.setdefault(link.workspace_id, []).append(link.source_id)
+    return [_out(w, reads.get(w.id, [])) for w in rows]
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:64]
+
+
+async def create_workspace(
+    session: AsyncSession, name: str, kind: str = "work", ws_id: str | None = None
+) -> WorkspaceOut:
+    name = " ".join((name or "").split())[:128]
+    if not name:
+        raise Invalid("Give the mode a name, like Work.")
+    if kind not in KINDS:
+        raise Invalid(f"kind must be one of {sorted(KINDS)}.")
+    ws_id = (ws_id or _slug(name)).strip().lower()
+    if not WORKSPACE_ID_RE.match(ws_id):
+        raise Invalid("Mode id must be 2-64 chars: lowercase letters, digits, '-' or '_'.")
+    if await session.get(Workspace, ws_id):
+        raise Conflict(f"There is already a mode called '{ws_id}'.")
+    if len(await names(session)) >= MAX_WORKSPACES:
+        raise Invalid(f"That's {MAX_WORKSPACES} modes already.")
+    ws = await ensure_workspace(session, ws_id, name)
+    ws.kind = kind
+    return _out(ws, [])
+
+
+async def update_workspace(
+    session: AsyncSession,
+    ws_id: str,
+    *,
+    name: str | None = None,
+    kind: str | None = None,
+    reads_from: Sequence[str] | None = None,
+    paused: bool | None = None,
+) -> WorkspaceOut:
+    ws = await session.get(Workspace, ws_id)
+    if ws is None:
+        raise NotFound(f"No mode '{ws_id}'.")
+    if name is not None:
+        ws.name = " ".join(name.split())[:128] or ws.name
+    if kind is not None:
+        if kind not in KINDS:
+            raise Invalid(f"kind must be one of {sorted(KINDS)}.")
+        ws.kind = kind
+    if paused is not None:
+        ws.paused_at = (ws.paused_at or utcnow()) if paused else None
+    if reads_from is not None:
+        wanted = sorted(set(reads_from))
+        known = await names(session)
+        for src in wanted:
+            if src == ws_id:
+                raise Invalid("A mode can't bridge to itself.")
+            if src not in known:
+                raise NotFound(f"No mode '{src}'.")
+        await session.execute(delete(WorkspaceLink).where(WorkspaceLink.workspace_id == ws_id))
+        session.add_all(WorkspaceLink(workspace_id=ws_id, source_id=src) for src in wanted)
+    await session.flush()
+    return _out(ws, await sources_for(session, ws_id))
+
+
+async def pause_all(session: AsyncSession, paused: bool) -> list[WorkspaceOut]:
+    """The big switch: pause (or resume) every mode at once."""
+    for ws in (await session.execute(select(Workspace))).scalars():
+        ws.paused_at = (ws.paused_at or utcnow()) if paused else None
+    await session.flush()
+    return await list_workspaces(session)

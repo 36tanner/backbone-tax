@@ -53,6 +53,16 @@ class AgentCreated(BaseModel):
     token: str = Field(description="Shown once. Store it in the agent's MCP config.")
 
 
+class WorkspaceOut(BaseModel):
+    """A mode, such as Personal or Work."""
+
+    id: str
+    name: str
+    kind: str
+    reads_from: list[str] = Field(default=[], description="Modes whose notes and standing orders this one can read.")
+    paused: bool = Field(default=False, description="Every agent and app in this mode is refused until resumed.")
+
+
 class ConnectionOut(BaseModel):
     """An app signed in through OAuth, acting as one agent."""
 
@@ -61,6 +71,24 @@ class ConnectionOut(BaseModel):
     app: str
     created_at: datetime
     last_used_at: datetime | None = None
+    paused: bool = False
+
+
+class IntegrationOut(BaseModel):
+    """A signed webhook that posts another system's events into this mode."""
+
+    id: str
+    kind: str
+    name: str
+    agent: str = Field(description="The crew member its posts come from.")
+    url: str = Field(description="Where the other system sends events.")
+    secret: str = Field(description="Signs or authenticates each delivery; see the help page for each kind.")
+    notify: list[str] = Field(default=[], description="Who is @mentioned when a thread starts or something fails.")
+    paused: bool = False
+    created_at: datetime
+    last_event_at: datetime | None = None
+    last_event: str = ""
+    event_count: int = 0
 
 
 class MessageOut(BaseModel):
@@ -176,6 +204,9 @@ class ContextOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     truncated: bool = False
+    from_mode: str | None = Field(
+        default=None, description="Set when the entry comes from another of the owner's modes: read-only here."
+    )
 
 
 class ContextResult(BaseModel):

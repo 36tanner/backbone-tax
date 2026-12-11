@@ -72,12 +72,29 @@ def _ws_column() -> Mapped[str]:
 
 
 class Workspace(Base):
-    """A tenant: one person's (or team's) agents, threads, tasks and context."""
+    """A mode, such as Personal or Work: its own agents, threads, tasks and context.
+
+    Workspaces are air-gapped. The only thing that can cross is global context (notes and
+    standing orders), read-only, and only where the owner opened a WorkspaceLink.
+    """
 
     __tablename__ = "workspaces"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(128))
+    kind: Mapped[str] = mapped_column(String(16), default="personal")  # personal | work
+    # Paused: every agent and app in this mode is refused (403) until the owner resumes it. Nothing is lost.
+    paused_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class WorkspaceLink(Base):
+    """A one-way bridge: agents in `workspace_id` may read `source_id`'s global context. Nothing else crosses."""
+
+    __tablename__ = "workspace_links"
+
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    source_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
@@ -291,3 +308,38 @@ class OAuthGrant(Base):
     refresh_expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # Paused: the app keeps its sign-in (refresh still works) but every request is refused until resumed.
+    paused_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class Integration(Base):
+    """A signed webhook that turns events from another system (GitHub, Azure DevOps, Databricks...) into
+    threads in one mode. It posts as its own crew member (kind "integration") that holds no token."""
+
+    __tablename__ = "integrations"
+    __table_args__ = (_agent_fk("agent_id", "fk_integrations_agent_agents"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)  # the unguessable part of /hooks/<id>
+    workspace_id: Mapped[str] = _ws_column()
+    agent_id: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(32))  # github | azure_devops | databricks | snowflake | generic
+    name: Mapped[str] = mapped_column(String(128))
+    # Who gets @mentioned when a thread starts, and on events that need attention (failures, change requests).
+    notify: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Mixed into the signing secret, which is derived from the server key and never stored; new salt, new secret.
+    salt: Mapped[str] = mapped_column(String(32))
+    paused_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_event_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    last_event: Mapped[str] = mapped_column(String(200), default="")
+    event_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class IntegrationThread(Base):
+    """Which thread an integration's subject (a pull request, a job, a work item) lives in, so updates stack."""
+
+    __tablename__ = "integration_threads"
+
+    integration_id: Mapped[str] = mapped_column(ForeignKey("integrations.id", ondelete="CASCADE"), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(200), primary_key=True)
+    thread_id: Mapped[int] = mapped_column(ForeignKey("threads.id", ondelete="CASCADE"), index=True)

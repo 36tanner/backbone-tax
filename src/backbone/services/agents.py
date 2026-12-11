@@ -19,7 +19,7 @@ from backbone.services.events import Event, emit
 AGENT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
 WORKSPACE_ID_RE = AGENT_ID_RE
 RESERVED_IDS = {"all", "everyone", "admin", "system", "me", "you", OWNER_ID}
-KINDS = {"agent", "human"}
+KINDS = {"agent", "human", "integration"}  # integration: posts webhook events, holds no token
 SEEN_THROTTLE = timedelta(seconds=30)
 
 
@@ -150,7 +150,7 @@ async def update_agent(
         agent.description = description.strip()[:2000]
     if is_active is not None:
         if agent.id == OWNER_ID and not is_active:
-            raise Invalid("The owner can't be disabled.")
+            raise Invalid("The owner can't be paused.")
         agent.is_active = is_active
     emit(session, Event("agent.updated", ws, {"agent_id": agent.id}))
     return agent_out(agent)
@@ -167,12 +167,14 @@ async def set_status(session: AsyncSession, actor: Actor, status: str, descripti
 
 
 async def authenticate(session: AsyncSession, token: str) -> Agent | None:
+    """The agent a token belongs to, paused or not: the caller decides what a paused agent may do."""
     if not token.startswith("bb_"):
         return None
-    agent = (await session.execute(select(Agent).where(Agent.token_hash == hash_token(token)))).scalar_one_or_none()
-    if agent is None or not agent.is_active:
-        return None
-    return agent
+    return (await session.execute(select(Agent).where(Agent.token_hash == hash_token(token)))).scalar_one_or_none()
+
+
+def paused_reason(agent: Agent) -> str | None:
+    return None if agent.is_active else f"@{agent.id} is paused by the owner. Nothing is lost; ask them to resume it."
 
 
 async def touch(session: AsyncSession, ws: str, agent_id: str, now: datetime | None = None) -> bool:
@@ -206,6 +208,6 @@ async def list_agents(session: AsyncSession, ws: str, include_inactive: bool = F
 
 
 async def active_ids(session: AsyncSession, ws: str) -> set[str]:
-    return set(
-        (await session.execute(select(Agent.id).where(Agent.workspace_id == ws, Agent.is_active.is_(True)))).scalars()
-    )
+    """Who can be @mentioned: active agents and the owner. Integrations only talk; they never read."""
+    q = select(Agent.id).where(Agent.workspace_id == ws, Agent.is_active.is_(True), Agent.kind != "integration")
+    return set((await session.execute(q)).scalars())

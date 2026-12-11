@@ -5,12 +5,13 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backbone.db.models import Agent, ContextEntry, Task, utcnow
 from backbone.schemas import Actor, ContextList, ContextOut, ContextResult
 from backbone.services import threads as threads_svc
+from backbone.services import workspaces as workspaces_svc
 from backbone.services.common import MAX_BODY, clamp, context_out
 from backbone.services.errors import Conflict, Invalid, NotFound
 from backbone.services.events import Event, emit
@@ -131,13 +132,31 @@ async def get_context(
     tag: str | None = None,
     limit: int | None = 20,
 ) -> ContextList:
+    # Bridged modes contribute their global entries, read-only and marked with from_mode.
+    sources = await workspaces_svc.sources_for(session, ws)
+    mode_names = await workspaces_svc.names(session) if sources else {}
+
+    def out(entry: ContextEntry, max_chars: int | None = None) -> ContextOut:
+        o = context_out(entry, max_chars)
+        if entry.workspace_id != ws:
+            o.from_mode = mode_names.get(entry.workspace_id, entry.workspace_id)
+        return o
+
+    def visible_entry(entry: ContextEntry | None) -> bool:
+        if entry is None:
+            return False
+        return entry.workspace_id == ws or (entry.workspace_id in sources and entry.scope == "global")
+
     if id is not None:
         entry = await session.get(ContextEntry, id)
-        if entry is None or entry.workspace_id != ws:
+        if not visible_entry(entry):
             raise NotFound(f"Context entry {id} not found.")
-        return ContextList(entries=[context_out(entry)])
+        return ContextList(entries=[out(entry)])  # type: ignore[arg-type]
 
-    q = select(ContextEntry).where(ContextEntry.workspace_id == ws).order_by(ContextEntry.updated_at.desc())
+    visible = ContextEntry.workspace_id == ws
+    if sources:
+        visible = or_(visible, and_(ContextEntry.workspace_id.in_(sources), ContextEntry.scope == "global"))
+    q = select(ContextEntry).where(visible).order_by(ContextEntry.updated_at.desc())
     if scope:
         q = q.where(ContextEntry.scope == scope.strip().lower())
     if key:
@@ -149,7 +168,7 @@ async def get_context(
                 + (f" in scope '{scope}'" if scope else "")
                 + ". Search with get_context(query=...)."
             )
-        return ContextList(entries=[context_out(r) for r in rows])
+        return ContextList(entries=[out(r) for r in rows])
 
     if query:
         like = query.strip().lower()
@@ -164,7 +183,7 @@ async def get_context(
     if tag:
         wanted = tag.strip().lower().lstrip("#")
         rows = [r for r in rows if wanted in (r.tags or [])][: clamp(limit, 20)]
-    entries = [context_out(r, PREVIEW_CHARS) for r in rows]
+    entries = [out(r, PREVIEW_CHARS) for r in rows]
     hint = (
         "Long entries are cut to a preview (truncated=true); fetch one in full with get_context(id=...)."
         if any(e.truncated for e in entries)

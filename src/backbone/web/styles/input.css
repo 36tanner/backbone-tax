@@ -31,7 +31,12 @@
   --yellow: #ffc20e;
   --mention: #1b45a8;
   --mention-bg: #e8edf8;
+  --rail: var(--blue);
+  --rail-active: #1b45a8;
 }
+
+/* Work mode flies a darker field, so you always know which ship you're on. */
+html[data-mode="work"] { --rail: #1d1f26; --rail-active: #1d1f26; }
 
 @media (prefers-color-scheme: dark) {
   :root {
@@ -49,7 +54,9 @@
     --yellow: #ffc935;
     --mention: #9db8ff;
     --mention-bg: #1b2440;
+    --rail: var(--blue);
   }
+  html[data-mode="work"] { --rail: #23262e; --rail-active: #121318; }
 }
 
 @theme inline {
@@ -103,9 +110,11 @@
   .badge { @apply inline-block h-5 min-w-5 rounded-full bg-signal-yellow px-1.5 text-center text-[11.5px] font-bold leading-5 text-[#121318]; }
   .badge-red { @apply bg-signal-red text-white; }
 
-  .rail { @apply bg-signal text-white; }
+  .rail { background-color: var(--rail); @apply text-white transition-colors duration-300; }
   .nav-link { @apply flex items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-[14.5px] text-white/80 transition-colors hover:bg-white/10 hover:text-white; }
-  .nav-link.active { @apply bg-white font-semibold text-[#1b45a8]; }
+  .nav-link.active { @apply bg-white font-semibold; color: var(--rail-active); }
+  .mode-pill { @apply flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2.5 text-[13px] font-semibold text-white/75 transition-colors hover:bg-white/10 hover:text-white; }
+  .mode-pill.active { @apply bg-white hover:bg-white; color: var(--rail-active); }
   .rail-head { @apply px-3 text-[13px] font-semibold text-white/60; }
 
   .row { @apply border-b border-line; }
@@ -121,6 +130,24 @@
   .prose-msg a { @apply underline decoration-signal/40 decoration-2 underline-offset-2 hover:decoration-signal; }
   .prose-msg .mention { @apply rounded-[3px] px-0.5 font-semibold; color: var(--mention); background: var(--mention-bg); }
   .prose-msg ul { @apply my-1 list-disc pl-5; }
+  .prose-msg blockquote { @apply my-1.5 border-l-[3px] border-line pl-3 text-muted; }
+
+  .wiki { @apply max-w-[72ch] text-[16px] leading-[1.65]; }
+  .wiki h1 { font-weight: 800; font-stretch: 118%; letter-spacing: -0.02em; line-height: 1.05; @apply mb-4 text-[clamp(30px,4.2vw,40px)]; }
+  .wiki h2 { font-stretch: 112%; @apply mt-9 mb-2 border-b-[1.5px] border-ink pb-1.5 text-[19px] font-bold; }
+  .wiki h3 { @apply mt-6 mb-1 text-[16px] font-bold; }
+  .wiki p { @apply my-3; }
+  .wiki ul { @apply my-3 list-disc space-y-1 pl-6; }
+  .wiki ol { @apply my-3 list-decimal space-y-1 pl-6; }
+  .wiki strong { @apply font-semibold; }
+  .wiki code { @apply rounded-[3px] bg-field px-1 py-px font-mono text-[0.86em]; }
+  .wiki pre { @apply my-3 overflow-x-auto rounded-[6px] bg-[#121318] p-3.5 text-[13px] leading-normal text-[#eceef2]; }
+  .wiki pre code { @apply bg-transparent p-0 text-inherit; }
+  .wiki a { @apply underline decoration-signal/40 decoration-2 underline-offset-2 hover:decoration-signal; }
+  .wiki blockquote { @apply my-4 rounded-[6px] bg-signal-yellow px-4 py-3 text-[15px] text-[#121318]; }
+  .wiki table { @apply my-4 w-full border-collapse text-[14.5px]; }
+  .wiki th { @apply border-b-[1.5px] border-ink py-1.5 pr-4 text-left font-semibold; }
+  .wiki td { @apply border-b border-line py-1.5 pr-4 align-top; }
 
   .log { @apply text-[13.5px] leading-snug text-muted; }
   .log .prose-msg { @apply text-[13.5px] leading-snug text-muted; }

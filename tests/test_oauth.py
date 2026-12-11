@@ -114,7 +114,7 @@ async def _register(c: httpx2.AsyncClient, **extra: Any) -> dict[str, Any]:
     return r.json()
 
 
-async def test_codes_refresh_and_disable(server: Server) -> None:
+async def test_codes_refresh_and_pause(server: Server) -> None:
     await server.add_agent("chatgpt")
     async with httpx2.AsyncClient(base_url=server.url) as c:
         client = await _register(c)
@@ -159,13 +159,34 @@ async def test_codes_refresh_and_disable(server: Server) -> None:
             await c.get("/api/v1/me", headers={"Authorization": f"Bearer {tokens['access_token']}"})
         ).status_code == 401
 
+        # Pausing the agent refuses the app (403, so it doesn't try to sign in again) but keeps its sign-in:
+        # refreshing still works, and resuming needs no new consent.
         async with server.client() as owner:
             await owner.patch("/api/v1/agents/chatgpt", json={"is_active": False})
-        assert (
-            await c.get("/api/v1/me", headers={"Authorization": f"Bearer {new['access_token']}"})
-        ).status_code == 401
+        r = await c.get("/api/v1/me", headers={"Authorization": f"Bearer {new['access_token']}"})
+        assert r.status_code == 403 and "paused" in r.json()["detail"]
         r = await c.post("/token", data={**refresh, "refresh_token": new["refresh_token"]})
-        assert r.status_code == 400 and r.json()["error"] == "invalid_grant"
+        assert r.status_code == 200, r.text
+        new = r.json()
+        async with server.client() as owner:
+            await owner.patch("/api/v1/agents/chatgpt", json={"is_active": True})
+        auth = {"Authorization": f"Bearer {new['access_token']}"}
+        assert (await c.get("/api/v1/me", headers=auth)).status_code == 200
+
+        # Pausing just this app link: same effect, only for this app.
+        async with server.client() as owner:
+            conn = (await owner.get("/api/v1/oauth/connections")).json()["connections"][0]
+            assert conn["paused"] is False
+            r = await owner.patch(f"/api/v1/oauth/connections/{conn['id']}", json={"paused": True})
+            assert r.status_code == 204
+            assert (await owner.get("/api/v1/oauth/connections")).json()["connections"][0]["paused"] is True
+        r = await c.get("/api/v1/me", headers=auth)
+        assert r.status_code == 403 and "ChatGPT" in r.json()["detail"]
+        r = await c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=auth)
+        assert r.status_code == 403 and "www-authenticate" not in r.headers
+        async with server.client() as owner:
+            await owner.patch(f"/api/v1/oauth/connections/{conn['id']}", json={"paused": False})
+        assert (await c.get("/api/v1/me", headers=auth)).status_code == 200
 
 
 async def test_registration_refuses_dangerous_redirects(server: Server) -> None:

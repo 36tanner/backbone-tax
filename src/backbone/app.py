@@ -17,6 +17,8 @@ from backbone.api.routes import router
 from backbone.auth import AuthMiddleware
 from backbone.config import Settings, load_settings
 from backbone.hub import Hub
+from backbone.integrations import router as integrations_router
+from backbone.integrations import webhook_route
 from backbone.logging_setup import configure_logging
 from backbone.mcp_server import build_mcp
 from backbone.middleware import AccessLogMiddleware, SecurityHeadersMiddleware
@@ -73,6 +75,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse({"detail": exc.message}, status_code=exc.status_code)
 
     app.include_router(router)
+    app.include_router(integrations_router)
+    app.router.routes.append(webhook_route(hub))
     if settings.oauth_enabled:
         oauth = OAuth(hub)
         app.state.oauth = oauth

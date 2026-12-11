@@ -58,7 +58,9 @@ async def test_only_owner_manages_agents_and_rotation_revokes(server: Server) ->
     async with server.client() as admin:
         await admin.patch("/api/v1/agents/claude-code", json={"is_active": False})
     async with server.client(new) as c:
-        assert (await c.get("/api/v1/me")).status_code == 401
+        r = await c.get("/api/v1/me")
+        assert r.status_code == 403 and "paused" in r.json()["detail"]
+        assert "www-authenticate" not in r.headers  # paused isn't signed out: nothing to sign in again for
 
 
 # ---- threads & inbox --------------------------------------------------------------------------------

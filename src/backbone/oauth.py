@@ -246,8 +246,8 @@ class Provider:
             row = await svc.get_client(s, client.client_id or "")
             if not await svc.consume_code(s, authorization_code.code_hash):
                 problem = ("invalid_grant", "authorization code was already used")
-            elif not await svc.agent_is_active(s, authorization_code.workspace_id, authorization_code.agent_id):
-                problem = ("invalid_grant", "that agent has been disabled")
+            elif not await svc.agent_exists(s, authorization_code.workspace_id, authorization_code.agent_id):
+                problem = ("invalid_grant", "that agent is gone")
             elif row is None:
                 problem = ("invalid_client", "client registration is gone")
             else:
@@ -284,11 +284,13 @@ class Provider:
     async def exchange_refresh_token(
         self, client: OAuthClientInformationFull, refresh_token: Refresh, scopes: list[str]
     ) -> OAuthToken:
+        # Refreshing works while paused, so resuming needs no new sign-in; the access token it
+        # gets is refused (403) until the owner resumes. Cutting access for good is Disconnect.
         issued = None
         async with self.hub.db.session() as s:
             ws, _, agent_id = (refresh_token.subject or "").partition("/")
-            active = await svc.agent_is_active(s, ws, agent_id)
-            if active:
+            exists = await svc.agent_exists(s, ws, agent_id)
+            if exists:
                 issued = await svc.rotate_grant(
                     s,
                     refresh_token.grant_id,
@@ -296,8 +298,8 @@ class Provider:
                     access_ttl=self.access_ttl,
                     refresh_ttl=self.refresh_ttl,
                 )
-        if not active:
-            raise TokenError("invalid_grant", "that agent has been disabled")
+        if not exists:
+            raise TokenError("invalid_grant", "that agent is gone")
         if issued is None:
             raise TokenError("invalid_grant", "refresh token was already used")
         self.hub.token_cache.clear()
@@ -487,7 +489,7 @@ async def approve(body: ApproveIn, request: Request) -> dict[str, str]:
             if agent.id == OWNER_ID or agent.kind != "agent":
                 raise Invalid("Apps sign in as an agent, never as you.")
             if not agent.is_active:
-                raise Invalid(f"@{agent.id} is disabled. Enable it first.")
+                raise Invalid(f"@{agent.id} is paused. Resume it first.")
             agent_id = agent.id
         code = await svc.create_code(
             s,
@@ -521,6 +523,20 @@ async def connections(request: Request) -> dict[str, list[ConnectionOut]]:
     hub, _, ws = _owner(request)
     async with hub.db.session() as s:
         return {"connections": await svc.list_connections(s, ws)}
+
+
+class ConnectionPatch(BaseModel):
+    paused: bool
+
+
+@router.patch("/connections/{grant_id}", status_code=204)
+async def pause_connection(grant_id: int, body: ConnectionPatch, request: Request) -> Response:
+    """Pause or resume one app link. Paused, the app keeps its sign-in but every request is refused."""
+    hub, _, ws = _owner(request)
+    async with hub.db.session() as s:
+        await svc.set_paused(s, grant_id, ws, body.paused)
+    hub.token_cache.clear()
+    return Response(status_code=204)
 
 
 @router.delete("/connections/{grant_id}", status_code=204)
