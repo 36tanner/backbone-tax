@@ -75,6 +75,13 @@ async def list_workspaces(session: AsyncSession, owner: str | None = None) -> li
     return [_out(w, reads.get(w.id, [])) for w in rows]
 
 
+async def get_row(session: AsyncSession, ws_id: str) -> Workspace:
+    ws = await session.get(Workspace, ws_id)
+    if ws is None:
+        raise NotFound(f"No mode '{ws_id}'.")
+    return ws
+
+
 def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:64]
 

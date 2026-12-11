@@ -130,6 +130,8 @@ class Workspace(Base):
     # No ON DELETE: deleting an account deletes its modes first (services.accounts), so a mode can never
     # fall back to the server owner.
     owner_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    # Who the mode is for ({"profile": "student"}) and how much it does on its own ({"autonomy": "routine"}).
+    settings: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict, nullable=True)
 
 
 class WorkspaceLink(Base):

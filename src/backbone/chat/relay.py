@@ -37,10 +37,12 @@ from backbone.db.models import (
     Participant,
     Task,
     Thread,
+    Workspace,
     utcnow,
 )
 from backbone.schemas import OWNER_ID
 from backbone.services import outbox as outbox_svc
+from backbone.services import profiles as profiles_svc
 from backbone.services.errors import HubError
 from backbone.services.events import Event
 
@@ -143,6 +145,7 @@ class Relay:
             author = await s.get(Agent, (ws, msg.author_id))
             author_name = (author.name if author else msg.author_id) or msg.author_id
             task = await slack_mod.task_of(s, ws, msg.task_id)
+            ask_first = profiles_svc.autonomy_of(await s.get(Workspace, ws)) == "ask"
             for i in connections:
                 if i.kind == "outlook" or i.agent_id == msg.author_id:
                     continue
@@ -153,7 +156,8 @@ class Relay:
                     if not mirrorable(i.kind, subject):
                         continue
                     out = Out(i.id, i.kind, vault, ws, subject, msg.body, author_name, tid, thread.title, task)
-                    held = common.opts(i).get("review") and not subject.startswith("dm:")  # your own DM: no
+                    # "Ask me first" holds every agent post; your own DM never needs holding.
+                    held = (ask_first or common.opts(i).get("review")) and not subject.startswith("dm:")
                     if held and author is not None and author.kind == "agent":
                         item = await outbox_svc.hold(
                             s, i, thread_id=tid, message_id=mid, author=msg.author_id, target=subject, text=msg.body

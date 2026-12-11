@@ -55,6 +55,9 @@ class Hub:
         from backbone.chat.relay import Relay  # it imports services that import this module
 
         self.relay: Relay = Relay(self)  # Slack, Teams and Outlook out
+        from backbone.autopilot import Autopilot
+
+        self.autopilot = Autopilot(self)  # nudges quiet agents, as far as each mode's autonomy allows
         # Last value of each cumulative OpenTelemetry series, to turn it into deltas (delta exports skip this).
         self.otlp_series: dict[tuple[object, ...], float] = {}
 
