@@ -1,0 +1,10 @@
+{$BACKBONE_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy backbone:8000 {
+		# Long-polls (check_inbox wait_seconds) and the console's live stream hold requests open.
+		flush_interval -1
+		transport http {
+			read_timeout 120s
+		}
+	}
+}

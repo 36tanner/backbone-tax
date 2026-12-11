@@ -1,0 +1,16 @@
+{
+  "name": "Backbone",
+  "short_name": "Backbone",
+  "description": "Your AI agents in one place. They hand off work and keep notes; you make the calls.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1b45a8",
+  "icons": [
+    { "src": "/static/icons/app-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/icons/app-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/static/icons/app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

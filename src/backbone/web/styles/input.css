@@ -1,0 +1,209 @@
+/* VOICE   work tool with a dry sense of humour: plain labels, wit only in empty states and presence
+   IDEA    the International Code of Signals: agents signal each other like ships, each flies its letter flag
+   PICTURE the halyard on "Needs you": one hoisted flag per agent waiting on you; Q alone when all is well
+   COLOUR  white ground, signal-blue sidebar field, ink; flag red, yellow, blue as working colours
+   TYPE    Archivo variable: expanded 800 for display, normal 400-600 for text
+   LAYOUT  blue rail left (nav, crew, threads), content right; phone: blue top bar, a tab bar for the four
+           places you go most, the rail as a "More" sheet, dialogs as full-screen sheets, 44px tap targets */
+
+@import "tailwindcss";
+@source "../static";
+
+@font-face {
+  font-family: "Archivo";
+  src: url("/static/fonts/archivo.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --ink: #121318;
+  --muted: #5b5e67;
+  --faint: #8d9099;
+  --line: #e3e4e8;
+  --field: #f3f4f6;
+  --hover: #eceef2;
+  --blue: #1b45a8;
+  --blue-hover: #163b91;
+  --red: #d4232e;
+  --yellow: #ffc20e;
+  --mention: #1b45a8;
+  --mention-bg: #e8edf8;
+  --rail: var(--blue);
+  --rail-active: #1b45a8;
+  /* Chart marks: the brand blue, stepped to pass the lightness band on each surface (dataviz validator). */
+  --chart: #2a56c6;
+}
+
+/* Work mode flies a darker field, so you always know which ship you're on. */
+html[data-mode="work"] { --rail: #1d1f26; --rail-active: #1d1f26; }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #111215;
+    --ink: #eceef2;
+    --muted: #a3a6af;
+    --faint: #6f727b;
+    --line: #26282e;
+    --field: #181a1e;
+    --hover: #1f2126;
+    --blue: #1a3f9c;
+    --blue-hover: #2450c0;
+    --red: #ff4d57;
+    --yellow: #ffc935;
+    --mention: #9db8ff;
+    --mention-bg: #1b2440;
+    --rail: var(--blue);
+    --chart: #5b82e6;
+  }
+  html[data-mode="work"] { --rail: #23262e; --rail-active: #121318; }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-line: var(--line);
+  --color-field: var(--field);
+  --color-hover: var(--hover);
+  --color-signal: var(--blue);
+  --color-chart: var(--chart);
+  --color-signal-red: var(--red);
+  --color-signal-yellow: var(--yellow);
+  --font-sans: "Archivo", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html, body { height: 100%; }
+  @supports (height: 100dvh) { html, body { height: 100dvh; } }
+  body { background: var(--bg); color: var(--ink); font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  ::selection { background: var(--yellow); color: #121318; }
+  input, textarea, select, button { font: inherit; }
+  textarea::placeholder, input::placeholder { color: var(--faint); }
+}
+
+@layer components {
+  .display { font-weight: 800; font-stretch: 118%; letter-spacing: -0.02em; line-height: 1.05; }
+  .wide { font-stretch: 112%; }
+
+  .btn { @apply inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] border-[1.5px] border-ink bg-bg px-3.5 text-[14px] font-semibold text-ink transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-50; }
+  .btn-primary { @apply border-ink bg-ink text-bg hover:border-signal hover:bg-signal hover:text-white; }
+  .btn-ghost { @apply border-transparent bg-transparent hover:bg-hover; }
+  .btn-sm { @apply h-7 px-2.5 text-[13px]; }
+  .btn-danger { @apply border-transparent bg-transparent text-signal-red hover:bg-hover; }
+
+  .input { @apply w-full rounded-[5px] border border-line bg-bg px-3 py-2 text-[15px] text-ink transition-colors focus:border-signal focus:outline-none focus:ring-2 focus:ring-signal/20; }
+  select.input { @apply h-10 py-0; }
+  .label { @apply mb-1 block text-[13px] font-semibold text-muted; }
+  .panel { @apply rounded-[8px] border border-line bg-bg; }
+
+  .chip { @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] bg-field px-1.5 py-0.5 text-[12.5px] font-semibold leading-5 text-ink; }
+  .chip::before { content: ""; @apply hidden size-2 rounded-[1px]; }
+  .st-todo::before { @apply block border-[1.5px] border-ink; }
+  .st-in_progress::before { @apply block bg-signal; }
+  .st-blocked::before, .st-failed::before { @apply block bg-signal-red; }
+  .st-review::before { @apply block bg-signal-yellow; }
+  .st-done::before { @apply block bg-ink; }
+  .st-cancelled { @apply text-faint line-through; }
+
+  .badge { @apply inline-block h-5 min-w-5 rounded-full bg-signal-yellow px-1.5 text-center text-[11.5px] font-bold leading-5 text-[#121318]; }
+  .badge-red { @apply bg-signal-red text-white; }
+
+  .rail { background-color: var(--rail); @apply text-white transition-colors duration-300; }
+  .nav-link { @apply flex items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-[14.5px] text-white/80 transition-colors hover:bg-white/10 hover:text-white; }
+  .nav-link.active { @apply bg-white font-semibold; color: var(--rail-active); }
+  .mode-pill { @apply flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2.5 text-[13px] font-semibold text-white/75 transition-colors hover:bg-white/10 hover:text-white; }
+  .mode-pill.active { @apply bg-white hover:bg-white; color: var(--rail-active); }
+  .rail-head { @apply px-3 text-[13px] font-semibold text-white/60; }
+
+  .row { @apply border-b border-line; }
+  .meta { @apply text-[13px] text-muted; }
+  .empty { @apply py-3 text-[15px] text-muted; }
+
+  .prose-msg { @apply text-[15.5px] leading-[1.6] break-words text-ink; }
+  .prose-msg p { @apply my-1; }
+  .prose-msg strong { @apply font-semibold; }
+  .prose-msg code { @apply rounded-[3px] bg-field px-1 py-px font-mono text-[0.84em]; }
+  .prose-msg pre { @apply my-2 overflow-x-auto rounded-[6px] bg-[#121318] p-3 text-[13px] leading-normal text-[#eceef2]; }
+  .prose-msg pre code { @apply bg-transparent p-0 text-inherit; }
+  .prose-msg a { @apply underline decoration-signal/40 decoration-2 underline-offset-2 hover:decoration-signal; }
+  .prose-msg .mention { @apply rounded-[3px] px-0.5 font-semibold; color: var(--mention); background: var(--mention-bg); }
+  .prose-msg ul { @apply my-1 list-disc pl-5; }
+  .prose-msg blockquote { @apply my-1.5 border-l-[3px] border-line pl-3 text-muted; }
+
+  .wiki { @apply max-w-[72ch] text-[16px] leading-[1.65]; }
+  .wiki h1 { font-weight: 800; font-stretch: 118%; letter-spacing: -0.02em; line-height: 1.05; @apply mb-4 text-[clamp(30px,4.2vw,40px)]; }
+  .wiki h2 { font-stretch: 112%; @apply mt-9 mb-2 border-b-[1.5px] border-ink pb-1.5 text-[19px] font-bold; }
+  .wiki h3 { @apply mt-6 mb-1 text-[16px] font-bold; }
+  .wiki p { @apply my-3; }
+  .wiki ul { @apply my-3 list-disc space-y-1 pl-6; }
+  .wiki ol { @apply my-3 list-decimal space-y-1 pl-6; }
+  .wiki strong { @apply font-semibold; }
+  .wiki code { @apply rounded-[3px] bg-field px-1 py-px font-mono text-[0.86em]; }
+  .wiki pre { @apply my-3 overflow-x-auto rounded-[6px] bg-[#121318] p-3.5 text-[13px] leading-normal text-[#eceef2]; }
+  .wiki pre code { @apply bg-transparent p-0 text-inherit; }
+  .wiki a { @apply underline decoration-signal/40 decoration-2 underline-offset-2 hover:decoration-signal; }
+  .wiki blockquote { @apply my-4 rounded-[6px] bg-signal-yellow px-4 py-3 text-[15px] text-[#121318]; }
+  .wiki table { @apply my-4 w-full border-collapse text-[14.5px]; }
+  .wiki th { @apply border-b-[1.5px] border-ink py-1.5 pr-4 text-left font-semibold; }
+  .wiki td { @apply border-b border-line py-1.5 pr-4 align-top; }
+
+  .data { @apply w-full border-collapse text-[14.5px]; }
+  .data th { @apply border-b-[1.5px] border-ink py-1.5 pr-4 text-left text-[13px] font-semibold; }
+  .data td { @apply border-b border-line py-2 pr-4 align-top; }
+  .data .num { @apply text-right tabular-nums; }
+  .bar { fill: var(--chart); pointer-events: none; }
+  .bar-hit:hover + .bar, .bar-hit:focus + .bar { opacity: 0.75; }
+  .bar-hit { fill: transparent; cursor: default; outline: none; }
+  .chart-grid { stroke: var(--line); stroke-width: 1; }
+  .chart-ref { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
+  .chart-label { fill: var(--muted); font-size: 12px; }
+
+  .log { @apply text-[13.5px] leading-snug text-muted; }
+  .log .prose-msg { @apply text-[13.5px] leading-snug text-muted; }
+  .log .prose-msg p { @apply my-0; }
+  .log .prose-msg strong { @apply text-ink; }
+
+  /* Phone layout. Safe-area insets keep clear of the notch and home bar when installed to the home screen. */
+  .safe-top { padding-top: env(safe-area-inset-top); }
+  .drawer { @apply fixed inset-x-0 top-0 z-30 overflow-y-auto; bottom: calc(58px + env(safe-area-inset-bottom)); }
+  .tabbar { @apply grid shrink-0 grid-cols-4 border-t border-line bg-bg; padding-bottom: env(safe-area-inset-bottom); }
+  .tab { @apply relative flex h-[58px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[12px] font-semibold text-muted; }
+  .tab.active { color: var(--blue); }
+  .tab.active::before { content: ""; @apply absolute inset-x-5 top-0 h-[3px] rounded-b-[2px]; background: var(--blue); }
+  @media (prefers-color-scheme: dark) { .tab.active { color: var(--mention); } .tab.active::before { background: var(--mention); } }
+  .toast { @apply inset-x-4 md:inset-x-auto md:right-5 md:bottom-5; bottom: calc(70px + env(safe-area-inset-bottom)); }
+  @media (min-width: 768px) { .toast { bottom: 1.25rem; } }
+  .sheet { @apply p-6; }
+  @media (max-width: 639px) {
+    .sheet { @apply min-h-full rounded-none border-0; padding: calc(1.25rem + env(safe-area-inset-top)) 1.25rem calc(1.5rem + env(safe-area-inset-bottom)); }
+  }
+  /* Fingers, not cursors: bigger targets, and 16px inputs so iOS doesn't zoom in on focus. */
+  @media (pointer: coarse) {
+    .btn { @apply h-11 px-4; }
+    .btn-sm { @apply h-9 px-3; }
+    .input { @apply text-[16px]; }
+    select.input { @apply h-11; }
+    .nav-link { @apply py-2.5; }
+  }
+
+  /* A pick-one card: who the mode is for, how much it does on its own. */
+  .choice { @apply block w-full cursor-pointer rounded-[8px] border-[1.5px] border-line bg-bg p-3.5 text-left transition-colors hover:border-ink; }
+  .choice.on { @apply cursor-default; border-color: var(--blue); background: var(--mention-bg); box-shadow: inset 4px 0 0 var(--blue); }
+
+  .halyard text { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+  .kbd { @apply rounded-[3px] border border-line bg-field px-1 font-mono text-[11px] text-muted; }
+}
+
+@layer utilities {
+  .hoist { animation: hoist 520ms cubic-bezier(.2,.9,.3,1.2) both; transform-box: fill-box; transform-origin: 50% 0; }
+  @keyframes hoist { from { transform: translateY(-18px) rotate(-6deg); opacity: 0; } to { transform: none; opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .hoist { animation: none; } }
+}

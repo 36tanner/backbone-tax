@@ -1,0 +1,16 @@
+# Local: docker compose up -d, then open http://localhost:8000
+# Sign-in token: docker compose exec backbone backbone admin-token
+services:
+  backbone:
+    build: .
+    image: backbone-hub
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - backbone-data:/data
+    # environment:
+    #   BACKBONE_PUBLIC_URL: https://hub.example.com
+
+volumes:
+  backbone-data:
