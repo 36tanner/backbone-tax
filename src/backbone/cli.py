@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import secrets
 import sqlite3
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from backbone import __version__
 from backbone.config import Settings, load_settings
 from backbone.db.engine import Database
+from backbone.db.models import User
 from backbone.schemas import DEFAULT_WORKSPACE
+from backbone.services import accounts as accounts_svc
 from backbone.services import agents as agents_svc
 from backbone.services import workspaces as workspaces_svc
-from backbone.services.errors import HubError
+from backbone.services.errors import HubError, NotFound
 
 
 def _connect_help(settings: Settings, agent_id: str, token: str) -> str:
@@ -74,11 +79,16 @@ def cmd_mode(args: argparse.Namespace, settings: Settings) -> None:
         print("A running server picks it up within 15 seconds.")
     elif args.mode_cmd in ("pause", "resume"):
         paused = args.mode_cmd == "pause"
-        if args.id == "all":
-            asyncio.run(_with_db(settings, lambda s: workspaces_svc.pause_all(s, paused)))
+        if args.id == "all":  # the operator's big switch: every mode on the server, accounts' included
+            asyncio.run(_with_db(settings, lambda s: workspaces_svc.pause_all(s, paused, workspaces_svc.EVERYONE)))
         else:
             ws = _mode_id(args.id)
-            asyncio.run(_with_db(settings, lambda s: workspaces_svc.update_workspace(s, ws, paused=paused)))
+            asyncio.run(
+                _with_db(
+                    settings,
+                    lambda s: workspaces_svc.update_workspace(s, ws, paused=paused, owner=workspaces_svc.EVERYONE),
+                )
+            )
         print(f"{'Paused' if paused else 'Resumed'} {args.id}. A running server notices within 15 seconds.")
     else:
         for w in asyncio.run(_with_db(settings, workspaces_svc.list_workspaces)):
@@ -124,6 +134,79 @@ def cmd_agent(args: argparse.Namespace, settings: Settings) -> None:
             seen = a.last_seen_at.strftime("%Y-%m-%d %H:%M") if a.last_seen_at else "never"
             state = "" if a.is_active else "  (paused)"
             print(f"{a.id:<20} {a.kind:<6} open tasks: {a.open_tasks:<3} last seen: {seen}{state}")
+
+
+def _new_password() -> str:
+    return secrets.token_urlsafe(12)
+
+
+def cmd_user(args: argparse.Namespace, settings: Settings) -> None:
+    """Accounts on a hosted server. They sign in at the console with email and password."""
+
+    async def find(s: AsyncSession) -> User:
+        user = await accounts_svc.by_email(s, args.email)
+        if user is None:
+            raise NotFound(f"No account for {args.email}.")
+        return user
+
+    if args.user_cmd == "add":
+        password = _new_password()
+
+        async def add(s: AsyncSession) -> str:
+            user = await accounts_svc.create_user(s, args.email, password, args.name or "")
+            return (await accounts_svc.modes_of(s, user.id))[0]
+
+        mode = asyncio.run(_with_db(settings, add))
+        print(f"Created an account for {args.email} with the mode {mode}.")
+        print(f"Temporary password (shown once): {password}")
+        print(f"They sign in at {settings.base_url} and change it on the Account page.")
+    elif args.user_cmd == "password":
+        password = _new_password()
+
+        async def reset(s: AsyncSession) -> None:
+            await accounts_svc.set_password(s, await find(s), password)
+
+        asyncio.run(_with_db(settings, reset))
+        print(f"New password for {args.email} (shown once): {password}")
+        print("Every console session of theirs is signed out.")
+    elif args.user_cmd in ("disable", "enable"):
+        disabled = args.user_cmd == "disable"
+
+        async def toggle(s: AsyncSession) -> None:
+            await accounts_svc.set_disabled(s, (await find(s)).id, disabled)
+
+        asyncio.run(_with_db(settings, toggle))
+        if disabled:
+            print(f"Disabled {args.email}: they can't sign in, and their agents are refused. Undo with enable.")
+        else:
+            print(f"Enabled {args.email}.")
+        print("A running server notices within 15 seconds.")
+    elif args.user_cmd == "remove":
+        if not args.yes:
+            sys.exit(f"This deletes {args.email} and everything in their modes, for good. Add --yes to go ahead.")
+
+        async def remove(s: AsyncSession) -> int:
+            return await accounts_svc.delete_user(s, (await find(s)).id)
+
+        n = asyncio.run(_with_db(settings, remove))
+        print(f"Deleted {args.email} and {n} mode{'s' if n != 1 else ''}.")
+    else:
+        rows = asyncio.run(_with_db(settings, accounts_svc.list_users))
+        if not rows:
+            print("No accounts yet. Add one with: backbone user add <email>")
+        for user, modes in rows:
+            seen = user.last_sign_in_at.strftime("%Y-%m-%d") if user.last_sign_in_at else "never"
+            state = "  (disabled)" if user.disabled_at else ""
+            print(f"{user.email:<36} modes: {modes:<3} last sign-in: {seen}{state}")
+
+
+def cmd_invite(args: argparse.Namespace, settings: Settings) -> None:
+    code = asyncio.run(_with_db(settings, lambda s: accounts_svc.create_invite(s, args.email, args.days)))
+    if settings.signups != "invite":
+        print(f"Note: BACKBONE_SIGNUPS is '{settings.signups}'. Set it to 'invite' for codes to be asked for.")
+    who = f" for {args.email}" if args.email else ""
+    print(f"One-time invite{who}, good for {args.days} days (shown once):")
+    print(f"  {settings.base_url}/#join/{code}")
 
 
 def cmd_db(args: argparse.Namespace, settings: Settings) -> None:
@@ -204,6 +287,28 @@ def build_parser() -> argparse.ArgumentParser:
     for name, text in [("pause", "Refuse every agent and app in a mode."), ("resume", "Resume a paused mode.")]:
         msub.add_parser(name, help=text).add_argument("id", help="a mode id, e.g. work; or 'all'")
     mode.set_defaults(fn=cmd_mode)
+
+    user = sub.add_parser("user", help="Accounts, for a hosted server (see BACKBONE_SIGNUPS).")
+    usub = user.add_subparsers(dest="user_cmd", required=True)
+    uadd = usub.add_parser("add", help="Create an account and print a temporary password.")
+    uadd.add_argument("email")
+    uadd.add_argument("--name")
+    for name, text in [
+        ("password", "Set a new temporary password and sign them out everywhere."),
+        ("disable", "Stop an account signing in, and refuse its agents."),
+        ("enable", "Let a disabled account back in."),
+    ]:
+        usub.add_parser(name, help=text).add_argument("email")
+    urm = usub.add_parser("remove", help="Delete an account and everything in its modes.")
+    urm.add_argument("email")
+    urm.add_argument("--yes", action="store_true", help="Yes, delete it all.")
+    usub.add_parser("list", help="List accounts.")
+    user.set_defaults(fn=cmd_user)
+
+    invite = sub.add_parser("invite", help="Print a one-time sign-up link (BACKBONE_SIGNUPS=invite).")
+    invite.add_argument("--email", help="Only this address can use it.")
+    invite.add_argument("--days", type=int, default=7)
+    invite.set_defaults(fn=cmd_invite)
 
     db = sub.add_parser("db", help="Database maintenance.")
     db.add_argument("db_cmd", choices=["upgrade"])

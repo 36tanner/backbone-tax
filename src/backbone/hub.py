@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from backbone.config import Settings
 from backbone.db.engine import Database
+from backbone.limits import Limiter
 from backbone.schemas import DEFAULT_WORKSPACE, Actor, Inbox, MessageOut
 from backbone.services import agents as agents_svc
 from backbone.services import threads as threads_svc
@@ -32,8 +33,16 @@ class Hub:
         self._last_touch: dict[str, float] = {}
         # token hash -> (actor, paused reason, expiry); cleared whenever a token or pause changes.
         self.token_cache: dict[str, tuple[Actor, str | None, float]] = {}
-        # Modes the owner can switch between, and which are paused; refreshed whenever either changes.
-        self.workspace_ids: set[str] = {DEFAULT_WORKSPACE}
+        # account id -> (session epoch, enabled, expiry); dropped whenever an account's sessions change.
+        self.account_cache: dict[str, tuple[int, bool, float]] = {}
+        # Sign-in attempts per address and per email, and sign-ups per address: generous for people,
+        # useless for guessing passwords.
+        self.sign_in_per_ip = Limiter(30, 600)
+        self.sign_in_per_email = Limiter(10, 900)
+        self.sign_up_per_ip = Limiter(5, 3600)
+        # Every mode and the account that owns it (None: the server owner), oldest first, and which are
+        # paused (or belong to a disabled account); refreshed whenever either changes.
+        self.workspace_owner: dict[str, str | None] = {DEFAULT_WORKSPACE: None}
         self.paused_workspaces: set[str] = set()
         self._workspaces_at = 0.0
         # Wakes agents when they're mentioned; set by create_app (it needs the MCP server's tools).
@@ -49,9 +58,27 @@ class Hub:
             await agents_svc.ensure_workspace(s, DEFAULT_WORKSPACE, "Personal")
         await self.refresh_workspaces()
 
+    @property
+    def workspace_ids(self) -> set[str]:
+        return set(self.workspace_owner)
+
+    def owns(self, user_id: str | None, ws: str) -> bool:
+        """Whether `ws` exists and belongs to that account (None: the server owner)."""
+        return ws in self.workspace_owner and self.workspace_owner[ws] == user_id
+
+    def first_mode(self, user_id: str | None) -> str | None:
+        """Where a console session lands when it names no mode."""
+        if user_id is None and DEFAULT_WORKSPACE in self.workspace_owner:
+            return DEFAULT_WORKSPACE
+        return next((ws for ws, owner in self.workspace_owner.items() if owner == user_id), None)
+
+    def hosted(self, ws: str) -> bool:
+        """The mode belongs to an account rather than the server owner."""
+        return self.workspace_owner.get(ws) is not None
+
     async def refresh_workspaces(self) -> None:
         async with self.db.session() as s:
-            self.workspace_ids = set(await workspaces_svc.names(s))
+            self.workspace_owner = dict(await workspaces_svc.owners(s))
             self.paused_workspaces = await workspaces_svc.paused_ids(s)
         self._workspaces_at = time.monotonic()
 

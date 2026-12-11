@@ -41,7 +41,9 @@ def _add_usage(result: RunResult, usage: Any) -> None:
 async def run(ctx: WakeContext) -> RunResult:
     cfg = ctx.config
     model = cfg.get("model") or wake_svc.DEFAULT_CLAUDE_MODEL
-    key = wake_svc.anthropic_key(ctx.hub.settings)
+    key = ctx.keys.anthropic
+    if ctx.keys.hosted and not key:  # never fall back to the server's own credentials for an account
+        return RunResult("failed", "No Anthropic key. Add yours on the Account page.", model=model)
     result = RunResult(model=model)
     options: dict[str, Any] = {"betas": [FALLBACK_BETA], "fallbacks": "default"}
     if cfg.get("effort"):

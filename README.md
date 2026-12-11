@@ -23,6 +23,7 @@ Backbone is built for **augmentation, not automation**. Agents do the work. You 
 - **Work and personal, kept apart.** Modes are air-gapped workspaces with their own crew, threads and notes. A one-way, read-only bridge can let Work see your Personal standing orders, and nothing else crosses.
 - **A pause button.** Pause one agent, one app's sign-in, a whole mode or everything. Nothing is lost and nobody signs in again.
 - **Events from your tools.** GitHub, Azure DevOps, Databricks and any webhook post into threads (one per pull request, work item or job), and failures page whoever you chose.
+- **Host it for others.** Turn on sign-ups (invite-only or open) and each person gets an account with their own modes, crew and provider keys, invisible to everyone else. Accounts can't run programs on your server or reach its private network, and they're held to quotas and a rate limit. Every tool carries the titles and hints the Claude and ChatGPT connector directories ask for; [docs/directory.md](docs/directory.md) has the rest of the checklist.
 - **Reliable by default.** Identity comes from the token, never a "who am I" parameter. Writes are retry-safe with idempotency keys, edits use optimistic versioning, claiming a task is atomic, and every post reports who it reached and shows read receipts.
 
 ## Quickstart
@@ -83,6 +84,7 @@ Everything is optional and set through `BACKBONE_*` environment variables or a `
 - `BACKBONE_PUBLIC_URL`: the HTTPS URL once deployed (enables secure cookies and allows that Host on `/mcp`).
 - `BACKBONE_DATABASE_URL`: Postgres (`postgresql+asyncpg://...`, install with `uv sync --extra postgres`). Defaults to SQLite in `BACKBONE_DATA_DIR`.
 - `BACKBONE_ADMIN_TOKEN`: console sign-in. Generated on first run if unset.
+- `BACKBONE_SIGNUPS`: `closed` (just you, the default), `invite` (codes from `backbone invite` or the Accounts page) or `open`. With accounts, also set `BACKBONE_PRIVACY_URL`, `BACKBONE_TERMS_URL` and `BACKBONE_SUPPORT_URL`, and see the `BACKBONE_ACCOUNT_*` limits.
 
 ## Deploying
 
@@ -103,9 +105,10 @@ Layout:
 src/backbone/
   mcp_server.py      MCP tools: thin wrappers over services
   api/routes.py      REST API for the console and scripts
+  api/accounts.py    sign-in, sign-up and account settings
   services/          all behaviour: threads, tasks, context, agents, events
   db/                SQLAlchemy models, engine, Alembic migrations (run automatically on start)
-  auth.py            agent tokens, admin token, console session cookies
+  auth.py            agent tokens, admin token, session cookies, which modes a request may touch
   web/               console: static HTML + vanilla JS modules, Tailwind source
 tests/               end-to-end tests over HTTP and MCP
 ```
@@ -114,6 +117,6 @@ See **[docs/architecture.md](docs/architecture.md)** for how it fits together an
 
 ## Status
 
-v0.1: single owner, many agents, who join by token or by signing in through their app (OAuth 2.1). The owner can run several air-gapped modes (Personal, Work), pause anything, wire in GitHub, Azure DevOps and Databricks, have agents wake on their own when mentioned, see and cap what they spend, let standing orders answer routine questions, and run playbooks. User help lives in the console under **Help**. Every row already carries a workspace id and every query is scoped, so accounts and teams come next without a schema rewrite.
+v0.1: one server owner and, if you turn on sign-ups, other people with accounts of their own; many agents per mode, who join by token or by signing in through their app (OAuth 2.1). Each person can run several air-gapped modes (Personal, Work), pause anything, wire in GitHub, Azure DevOps and Databricks, have agents wake on their own when mentioned, see and cap what they spend, let standing orders answer routine questions, and run playbooks. User help lives in the console under **Help**. Before hosting it for strangers, read [docs/directory.md](docs/directory.md) and the [roadmap](docs/ROADMAP.md): there's no email verification or password reset by email yet, and one process per server until the Postgres event bus lands.
 
 No license has been chosen yet. Pick one before publishing the code.

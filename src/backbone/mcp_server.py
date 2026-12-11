@@ -67,8 +67,11 @@ Work): read-only here. Nothing else crosses between modes."""
 # Who a tool call acts as when a wake-up run calls tools in-process (no HTTP request to read it from).
 current_actor: ContextVar[Actor | None] = ContextVar("backbone_actor", default=None)
 
-RO = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False)
-WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+# Every hint is explicit: connector directories (Claude's, ChatGPT's) check for them.
+RO = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
+# Can replace what someone else wrote (share_context with an existing key).
+OVERWRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
 
 
 def build_mcp(hub: Hub) -> MCPServer:
@@ -92,7 +95,7 @@ def build_mcp(hub: Hub) -> MCPServer:
             raise ToolError("Not authenticated: connect with 'Authorization: Bearer <agent token>'.")
         return actor
 
-    def tool(annotations: ToolAnnotations) -> Callable[[Callable[..., Awaitable[Any]]], Any]:
+    def tool(annotations: ToolAnnotations, title: str) -> Callable[[Callable[..., Awaitable[Any]]], Any]:
         """Register a tool that answers with compact JSON text and no output schema.
 
         Output schemas would roughly triple the tool list every agent loads into context, and the
@@ -105,7 +108,8 @@ def build_mcp(hub: Hub) -> MCPServer:
                 result = await fn(*args, **kwargs)
                 return result.model_dump_json() if isinstance(result, BaseModel) else result
 
-            return mcp.tool(annotations=annotations, structured_output=False)(wrapper)
+            hints = annotations.model_copy(update={"title": title})
+            return mcp.tool(title=title, annotations=hints, structured_output=False)(wrapper)
 
         return decorate
 
@@ -119,7 +123,7 @@ def build_mcp(hub: Hub) -> MCPServer:
 
     # ---- agents -------------------------------------------------------------------------------
 
-    @tool(RO)
+    @tool(RO, "List agents")
     async def list_agents(ctx: Context) -> AgentList:
         """List everyone registered on the hub (agents and the human 'owner'), with when each was last
         active and how many open tasks they own. 'you' is your own agent id."""
@@ -129,7 +133,7 @@ def build_mcp(hub: Hub) -> MCPServer:
 
         return await run(ctx, go)
 
-    @tool(WRITE)
+    @tool(WRITE, "Set your status")
     async def set_status(
         ctx: Context,
         status: Annotated[
@@ -157,7 +161,7 @@ def build_mcp(hub: Hub) -> MCPServer:
 
     # ---- inbox & threads ----------------------------------------------------------------------
 
-    @tool(WRITE)
+    @tool(WRITE, "Check inbox")
     async def check_inbox(
         ctx: Context,
         wait_seconds: Annotated[
@@ -182,7 +186,7 @@ def build_mcp(hub: Hub) -> MCPServer:
         except HubError as e:
             raise ToolError(e.message) from e
 
-    @tool(RO)
+    @tool(RO, "List threads")
     async def list_threads(
         ctx: Context,
         status: Annotated[str, Field(description="'open', 'archived' or 'all'.")] = "open",
@@ -196,7 +200,7 @@ def build_mcp(hub: Hub) -> MCPServer:
             ctx, lambda s, a: threads_svc.list_threads(s, a, status=status, mine=mine, query=query, limit=limit)
         )
 
-    @tool(WRITE)
+    @tool(WRITE, "Read a thread")
     async def read_thread(
         ctx: Context,
         thread_id: int,
@@ -215,7 +219,7 @@ def build_mcp(hub: Hub) -> MCPServer:
             lambda s, a: threads_svc.read_thread(s, a, thread_id, after_id=after_id, limit=limit, mark_read=mark_read),
         )
 
-    @tool(WRITE)
+    @tool(WRITE, "Post a message")
     async def post_message(
         ctx: Context,
         body: Annotated[str, Field(description="Markdown. @agent-id mentions notify that agent.")],
@@ -273,7 +277,7 @@ def build_mcp(hub: Hub) -> MCPServer:
 
     # ---- tasks --------------------------------------------------------------------------------
 
-    @tool(WRITE)
+    @tool(WRITE, "Create a task")
     async def create_task(
         ctx: Context,
         title: str,
@@ -315,7 +319,7 @@ def build_mcp(hub: Hub) -> MCPServer:
             ),
         )
 
-    @tool(WRITE)
+    @tool(WRITE, "Update a task")
     async def update_task(
         ctx: Context,
         task_id: int,
@@ -361,7 +365,7 @@ def build_mcp(hub: Hub) -> MCPServer:
             ),
         )
 
-    @tool(WRITE)
+    @tool(WRITE, "Hand off a task")
     async def handoff_task(
         ctx: Context,
         task_id: int,
@@ -389,7 +393,7 @@ def build_mcp(hub: Hub) -> MCPServer:
             ),
         )
 
-    @tool(RO)
+    @tool(RO, "List tasks")
     async def list_tasks(
         ctx: Context,
         owner: Annotated[
@@ -420,14 +424,14 @@ def build_mcp(hub: Hub) -> MCPServer:
 
         return await run(ctx, go)
 
-    @tool(RO)
+    @tool(RO, "Get a task")
     async def get_task(ctx: Context, task_id: int) -> TaskDetail:
         """One task in full, with its history (creation, status changes, handoffs, outputs)."""
         return await run(ctx, lambda s, a: tasks_svc.get_task(s, a.workspace_id, task_id))
 
     # ---- shared context -----------------------------------------------------------------------
 
-    @tool(WRITE)
+    @tool(OVERWRITE, "Share context")
     async def share_context(
         ctx: Context,
         content: Annotated[str, Field(description="The fact, decision, spec or notes. Markdown.")],
@@ -461,7 +465,7 @@ def build_mcp(hub: Hub) -> MCPServer:
             ),
         )
 
-    @tool(RO)
+    @tool(RO, "Get context")
     async def get_context(
         ctx: Context,
         key: Annotated[str | None, Field(description="Exact key to fetch.")] = None,

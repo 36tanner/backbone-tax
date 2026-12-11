@@ -8,12 +8,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
 
 from backbone import __version__
 from backbone.answerer import Answerer
+from backbone.api.accounts import router as accounts_router
 from backbone.api.answers import router as answers_router
 from backbone.api.playbooks import router as playbooks_router
 from backbone.api.routes import router
@@ -85,6 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def hub_error(_: Request, exc: HubError) -> JSONResponse:
         return JSONResponse({"detail": exc.message}, status_code=exc.status_code)
 
+    app.include_router(accounts_router)
     app.include_router(router)
     app.include_router(usage_router)
     app.include_router(answers_router)
@@ -102,6 +104,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
+
+    if settings.openai_apps_challenge:
+        # ChatGPT's app directory checks that you control the MCP host by fetching this token.
+        @app.get("/.well-known/openai-apps-challenge", include_in_schema=False)
+        async def openai_apps_challenge() -> PlainTextResponse:
+            return PlainTextResponse(settings.openai_apps_challenge or "")
 
     @app.get("/", include_in_schema=False)
     async def console() -> FileResponse:

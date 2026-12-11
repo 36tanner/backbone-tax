@@ -73,6 +73,40 @@ def _ws_column() -> Mapped[str]:
     return mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
 
 
+class User(Base):
+    """An account on a hosted server: signs in with email and password and owns its own modes.
+
+    The server owner (the admin token) isn't a row here; their modes have no owner_user_id."""
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True)  # stored lowercased
+    name: Mapped[str] = mapped_column(String(128), default="")
+    password_hash: Mapped[str] = mapped_column(String(255))
+    # Bumped on password change and "sign out everywhere"; console sessions carry it and die when it moves.
+    session_epoch: Mapped[int] = mapped_column(Integer, default=0)
+    # The account's own provider keys for wake-ups and auto-answers, encrypted with the server key.
+    keys: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_sign_in_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # Disabled by the server owner: can't sign in, and its modes act paused.
+    disabled_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class Invite(Base):
+    """A one-time sign-up code from the server owner, for BACKBONE_SIGNUPS=invite. Only its hash is kept."""
+
+    __tablename__ = "invites"
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    email: Mapped[str | None] = mapped_column(String(254), nullable=True)  # only this address may use it
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    used_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+
 class Workspace(Base):
     """A mode, such as Personal or Work: its own agents, threads, tasks and context.
 
@@ -92,6 +126,10 @@ class Workspace(Base):
     daily_budget_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     # Answer agents' routine questions from the owner's standing orders, with an undo. Off by default.
     auto_answer: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # The account that owns this mode, on a server with accounts. None: the server owner's (the admin token).
+    # No ON DELETE: deleting an account deletes its modes first (services.accounts), so a mode can never
+    # fall back to the server owner.
+    owner_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
 
 
 class WorkspaceLink(Base):

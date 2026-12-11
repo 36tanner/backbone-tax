@@ -14,6 +14,7 @@ import httpx2
 
 from backbone.runners import RunResult, WakeContext, clip
 from backbone.services import wake as wake_svc
+from backbone.services.errors import Invalid
 
 TIMEOUT_SECONDS = 300.0
 
@@ -38,15 +39,21 @@ def _add_usage(result: RunResult, usage: dict[str, Any] | None) -> None:
 
 async def run(ctx: WakeContext) -> RunResult:
     cfg = ctx.config
-    base, key = wake_svc.provider_endpoint(ctx.hub.settings, cfg)
+    base, key = wake_svc.provider_endpoint(ctx.keys, cfg)
     provider = cfg.get("provider", "openai")
     if provider != "ollama" and not key:
+        if ctx.keys.hosted:
+            return RunResult("failed", f"No {provider} key. Add yours on the Account page.")
         env = (
             "BACKBONE_XAI_API_KEY (or XAI_API_KEY)"
             if provider == "xai"
             else "BACKBONE_OPENAI_API_KEY (or OPENAI_API_KEY)"
         )
         return RunResult("failed", f"No key for {provider}. Set {env} on the server.")
+    try:
+        await wake_svc.check_endpoint(ctx.keys, cfg)  # the name may point somewhere else since it was saved
+    except Invalid as e:
+        return RunResult("failed", e.message)
     result = RunResult(model=cfg["model"])
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     tools = _functions(await ctx.tools.specs())

@@ -76,6 +76,22 @@ class Settings(BaseSettings):
     # Checks per mode per hour, at most. Past this, questions simply wait for the owner.
     auto_answer_hourly_limit: int = 30
 
+    # Accounts, for running Backbone as a service: people sign up with email and password and get their own
+    # modes, air-gapped from yours and each other's. closed: only accounts made with `backbone user add`;
+    # invite: with a code from `backbone invite`; open: anyone who finds the page. The admin token keeps
+    # working either way and owns the server's own modes.
+    signups: Literal["closed", "invite", "open"] = "closed"
+    # Limits per account: modes, agents per mode, and API requests per minute per mode (agents included).
+    account_modes: int = 3
+    account_agents: int = 25
+    account_requests_per_minute: int = 600
+    # Linked from the sign-in page, and needed for a connector directory listing (docs/directory.md).
+    privacy_url: str | None = None
+    terms_url: str | None = None
+    support_url: str | None = None
+    # ChatGPT's app directory asks you to serve a token at /.well-known/openai-apps-challenge. Paste it here.
+    openai_apps_challenge: str | None = None
+
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     log_format: Literal["text", "json"] = "text"
 

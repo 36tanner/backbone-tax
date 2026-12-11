@@ -10,6 +10,7 @@ import httpx2
 
 from backbone.runners import RunResult, WakeContext
 from backbone.services import wake as wake_svc
+from backbone.services.errors import Invalid
 
 TIMEOUT_SECONDS = 15.0
 
@@ -39,6 +40,10 @@ async def run(ctx: WakeContext) -> RunResult:
         "X-Backbone-Delivery": str(ctx.run_id),
         "X-Backbone-Signature": wake_svc.sign_body(secret, body),
     }
+    try:
+        await wake_svc.check_endpoint(ctx.keys, ctx.config)  # the name may point somewhere else since it was saved
+    except Invalid as e:
+        return RunResult("failed", e.message)
     try:
         async with httpx2.AsyncClient(timeout=TIMEOUT_SECONDS, follow_redirects=False) as client:
             r = await client.post(ctx.config["url"], content=body, headers=headers)

@@ -15,8 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backbone.config import Settings
 from backbone.db.models import AutoAnswer, ContextEntry, Message, Thread, Workspace, utcnow
 from backbone.schemas import OWNER_ID, Actor, AnswerList, AnswerOut, AnswerSettings, OrderRef
+from backbone.services import accounts as accounts_svc
 from backbone.services import threads as threads_svc
-from backbone.services import wake as wake_svc
 from backbone.services import workspaces as workspaces_svc
 from backbone.services.errors import Invalid, NotFound
 from backbone.services.events import Event, emit
@@ -59,7 +59,7 @@ async def get_settings(session: AsyncSession, settings: Settings, ws: str) -> An
     )
     return AnswerSettings(
         enabled=mode.auto_answer,
-        available=bool(wake_svc.anthropic_key(settings)),
+        available=bool((await accounts_svc.provider_keys(session, settings, ws)).anthropic),
         model=settings.auto_answer_model,
         orders=len(await standing_orders(session, ws)),
         answered_7d=counts.get("answered", 0) + counts.get("kept", 0) + counts.get("undone", 0),

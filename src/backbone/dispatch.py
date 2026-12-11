@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backbone.db.models import Agent, AgentRun, Message, Participant, Thread, Workspace, utcnow
 from backbone.runners import RunResult, ToolBridge, WakeContext, claude, command, openai_compat, webhook
 from backbone.schemas import OWNER_ID
+from backbone.services import accounts as accounts_svc
 from backbone.services import agents as agents_svc
 from backbone.services import usage as usage_svc
 from backbone.services import wake as wake_svc
@@ -212,8 +213,12 @@ class Dispatcher:
             wake_svc.record(s, run)
             if skipped:
                 return None
+            keys = await accounts_svc.provider_keys(s, self.settings, ws)
+            if method == "command" and keys.hosted:
+                return None  # an account's mode never runs commands, whatever was stored
             ctx = WakeContext(
                 hub=self.hub,
+                keys=keys,
                 tools=self.tools,
                 actor=agents_svc.actor_of(agent),
                 agent_name=agent.name,

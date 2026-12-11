@@ -23,3 +23,7 @@ class Conflict(HubError):
 
 class Forbidden(HubError):
     status_code = 403
+
+
+class TooMany(HubError):
+    status_code = 429

@@ -16,6 +16,7 @@ from mcp.server.mcpserver import MCPServer
 from backbone.mcp_server import INSTRUCTIONS, current_actor
 from backbone.schemas import Actor
 from backbone.services import wake as wake_svc
+from backbone.services.accounts import ProviderKeys
 
 if TYPE_CHECKING:
     from backbone.hub import Hub
@@ -46,6 +47,7 @@ class WakeContext:
     config: dict[str, Any]
     run_id: int
     reason: str
+    keys: ProviderKeys
     threads: list[dict[str, Any]] = field(default_factory=list)
     messages: list[dict[str, Any]] = field(default_factory=list)
 

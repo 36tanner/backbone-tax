@@ -15,7 +15,6 @@ import base64
 import hashlib
 import hmac
 import json
-import os
 import secrets
 import time
 from datetime import UTC, datetime, timedelta
@@ -27,15 +26,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backbone.config import Settings
 from backbone.db.models import Agent, AgentRun, utcnow
+from backbone.net import check_public_url
 from backbone.schemas import RunOut, WakeIn, WakeOut
 from backbone.services import agents as agents_svc
+from backbone.services.accounts import XAI_URL, ProviderKeys, provider_keys
 from backbone.services.errors import Invalid
 from backbone.services.events import Event, emit
 
 TOKEN_PREFIX = "bbw_"  # noqa: S105 (a prefix, not a secret)
 DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
 OLLAMA_URL = "http://localhost:11434/v1"
-XAI_URL = "https://api.x.ai/v1"
 FIELDS = (
     "method",
     "url",
@@ -58,30 +58,40 @@ def method_of(agent: Agent) -> str:
 
 
 # ---- keys -----------------------------------------------------------------------------------------
+# Which keys a run may spend comes from backbone.services.accounts.provider_keys: the server's for the
+# server owner's modes, the account's own for an account's modes.
 
 
-def anthropic_key(settings: Settings) -> str | None:
-    return settings.anthropic_api_key or os.environ.get("ANTHROPIC_API_KEY") or None
-
-
-def provider_endpoint(settings: Settings, cfg: dict[str, Any]) -> tuple[str, str | None]:
-    """Base URL and key for the openai method. A key only ever goes to the URL the operator set for it;
-    a custom endpoint (ollama) gets none, so a wake setting can't send a server key somewhere else."""
+def provider_endpoint(keys: ProviderKeys, cfg: dict[str, Any]) -> tuple[str, str | None]:
+    """Base URL and key for the openai method. A key only ever goes to the URL it was set for; a custom
+    endpoint (ollama) gets none, so a wake setting can't send a key somewhere else."""
     provider = cfg.get("provider", "openai")
     if provider == "xai":
-        return XAI_URL, settings.xai_api_key or os.environ.get("XAI_API_KEY") or None
+        return XAI_URL, keys.xai
     if provider == "ollama":
         return (cfg.get("base_url") or OLLAMA_URL).rstrip("/"), None
-    return settings.openai_base_url.rstrip("/"), settings.openai_api_key or os.environ.get("OPENAI_API_KEY") or None
+    return keys.openai_base_url, keys.openai
 
 
-def available(settings: Settings) -> dict[str, bool]:
+def available(settings: Settings, keys: ProviderKeys) -> dict[str, bool]:
     return {
-        "commands": settings.wake_commands,
-        "anthropic": bool(anthropic_key(settings)),
-        "openai": bool(provider_endpoint(settings, {"provider": "openai"})[1]),
-        "xai": bool(provider_endpoint(settings, {"provider": "xai"})[1]),
+        "commands": settings.wake_commands and not keys.hosted,
+        "anthropic": bool(keys.anthropic),
+        "openai": bool(keys.openai),
+        "xai": bool(keys.xai),
+        # An account's mode: keys come from the account, endpoints must be public https URLs.
+        "hosted": keys.hosted,
     }
+
+
+async def check_endpoint(keys: ProviderKeys, cfg: dict[str, Any]) -> None:
+    """For an account's mode, the URL a run is about to call must be public (backbone.net)."""
+    if not keys.hosted:
+        return
+    if cfg.get("method") == "webhook":
+        await check_public_url(cfg.get("url", ""), "The webhook URL")
+    elif cfg.get("method") == "openai" and cfg.get("provider") == "ollama":
+        await check_public_url(cfg.get("base_url") or OLLAMA_URL, "The endpoint")
 
 
 # ---- webhook signing secret and wake tokens ---------------------------------------------------------
@@ -138,13 +148,15 @@ def _check_url(url: str, what: str) -> str:
     return url
 
 
-def _clean(settings: Settings, body: WakeIn, current: dict[str, Any]) -> dict[str, Any]:
+def _clean(settings: Settings, body: WakeIn, current: dict[str, Any], hosted: bool = False) -> dict[str, Any]:
     defaults = WakeIn().model_dump(include=set(FIELDS))
     cfg = {**defaults, **current, **body.model_dump(include=set(FIELDS), exclude_unset=True)}
     method = cfg["method"]
     if method == "webhook":
         cfg["url"] = _check_url(cfg["url"], "The webhook URL")
     elif method == "command":
+        if hosted:
+            raise Invalid("Command wake-ups run programs on the server, so accounts can't use them. Use a webhook.")
         if not settings.wake_commands:
             raise Invalid(
                 "Command wake-ups are off on this server. Start it with BACKBONE_WAKE_COMMANDS=true to allow them."
@@ -181,7 +193,10 @@ async def get_wake(session: AsyncSession, settings: Settings, ws: str, agent_id:
 
 async def set_wake(session: AsyncSession, settings: Settings, ws: str, agent_id: str, body: WakeIn) -> WakeOut:
     agent = await _wakeable_agent(session, ws, agent_id)
-    agent.wake = _clean(settings, body, dict(agent.wake or {}))
+    keys = await provider_keys(session, settings, ws)
+    cfg = _clean(settings, body, dict(agent.wake or {}), hosted=keys.hosted)
+    await check_endpoint(keys, cfg)
+    agent.wake = cfg
     await session.flush()
     emit(session, Event("agent.updated", ws, {"agent_id": agent.id}))
     return await _wake_out(session, settings, agent)
@@ -194,7 +209,7 @@ async def _wake_out(session: AsyncSession, settings: Settings, agent: Agent) -> 
         **cfg,
         agent=agent.id,
         secret=secret_for(settings, agent.workspace_id, agent.id, salt) if salt else "",
-        available=available(settings),
+        available=available(settings, await provider_keys(session, settings, agent.workspace_id)),
         runs=await list_runs(session, agent.workspace_id, agent.id, limit=10),
     )
 

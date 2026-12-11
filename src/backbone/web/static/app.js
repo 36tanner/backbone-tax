@@ -4,7 +4,7 @@
 import { NAMES, agentFlag, flag, letterFor, svgEl } from './flags.js';
 
 const app = document.getElementById('app');
-const S = { me: null, agents: [], threads: [], view: null, live: false, drafts: {}, needsCount: null, ws: localStorage.getItem('backbone.mode') || 'default', modes: [], modeCounts: {} };
+const S = { me: null, agents: [], threads: [], view: null, live: false, drafts: {}, needsCount: null, ws: localStorage.getItem('backbone.mode') || '', modes: [], modeCounts: {} };
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 
 // ---- tiny DOM + API helpers --------------------------------------------------------------------------
@@ -30,14 +30,15 @@ class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-// Every request names the mode (Personal, Work...) it is about; the server keeps modes air-gapped.
+// Every request names the mode (Personal, Work...) it is about; the server keeps modes air-gapped. With no
+// mode yet (first visit, or one that's gone), the server picks your first one and /me says which.
 async function api(path, { method = 'GET', body, query, ws = S.ws } = {}) {
   const url = new URL('/api/v1' + path, location.origin);
   for (const [k, v] of Object.entries(query || {})) if (v != null && v !== '') url.searchParams.set(k, v);
   const res = await fetch(url, {
     method,
     credentials: 'same-origin',
-    headers: { 'X-Requested-With': 'backbone', 'X-Backbone-Workspace': ws, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { 'X-Requested-With': 'backbone', ...(ws ? { 'X-Backbone-Workspace': ws } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   if (res.status === 401 && path !== '/session' && path !== '/me') { showLogin(); throw new ApiError(401, 'Signed out'); }
@@ -237,15 +238,60 @@ function halyard(items, { height = 168, flagH = 42, labels = true, onBlue = fals
 function showLogin() {
   S.me = null;
   closeStream();
-  const input = h('input', { class: 'input font-mono', type: 'password', placeholder: 'bba_…', autocomplete: 'current-password', required: true, id: 'admin-token' });
-  const form = h('form', { class: 'w-full max-w-sm space-y-5', onsubmit: async (e) => {
-    e.preventDefault();
-    try { await api('/session', { method: 'POST', body: { token: input.value.trim() } }); await boot(); } catch (err) { toast(err.status === 401 ? 'That token didn’t work.' : err.message, 'error'); }
-  } },
-  h('h1', { class: 'display text-[40px]' }, 'Sign in'),
-  h('p', { class: 'text-[16px] text-muted' }, 'Use the admin token from ', h('code', { class: 'kbd text-[13px]' }, 'data/admin_token'), ', or run ', h('code', { class: 'kbd text-[13px]' }, 'backbone admin-token'), '.'),
-  field('Admin token', input),
-  h('button', { class: 'btn btn-primary h-11 w-full text-[15px]', type: 'submit' }, 'Come aboard'));
+  loginPage(route().view === 'join' ? 'join' : 'signin');
+}
+
+// The sign-in page: email and password on a server with accounts, the admin token otherwise (and always
+// one click away). #join/<code> opens the sign-up form with an invite filled in.
+async function loginPage(mode = 'signin') {
+  const policy = await fetch('/api/v1/session', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => ({ accounts: false, signups: 'closed' }));
+  const canJoin = policy.signups !== 'closed';
+  if (mode === 'join' && !canJoin) mode = policy.accounts ? 'signin' : 'token';
+  if (mode === 'signin' && !policy.accounts) mode = 'token';
+  const go = async (fn, onError) => {
+    try { await fn(); } catch (err) { toast(onError(err), 'error'); return; }
+    if (route().view === 'join') history.replaceState(null, '', location.pathname); // the invite is used up
+    await boot();
+  };
+  const link = (label, to) => h('button', { type: 'button', class: 'font-semibold text-signal underline decoration-2 underline-offset-2', onclick: () => loginPage(to) }, label);
+  let form;
+  if (mode === 'token') {
+    const input = h('input', { class: 'input font-mono', type: 'password', placeholder: 'bba_…', autocomplete: 'current-password', required: true, id: 'admin-token' });
+    form = h('form', { class: 'w-full max-w-sm space-y-5', onsubmit: (e) => { e.preventDefault(); go(() => api('/session', { method: 'POST', body: { token: input.value.trim() } }), (err) => (err.status === 403 ? 'That token didn’t work.' : err.message)); } },
+      h('h1', { class: 'display text-[40px]' }, 'Sign in'),
+      h('p', { class: 'text-[16px] text-muted' }, 'Use the admin token from ', h('code', { class: 'kbd text-[13px]' }, 'data/admin_token'), ', or run ', h('code', { class: 'kbd text-[13px]' }, 'backbone admin-token'), '.'),
+      field('Admin token', input),
+      h('button', { class: 'btn btn-primary h-11 w-full text-[15px]', type: 'submit' }, 'Come aboard'),
+      policy.accounts ? h('p', { class: 'text-[14.5px] text-muted' }, 'Have an account? ', link('Sign in with email', 'signin')) : null);
+  } else if (mode === 'signin') {
+    const email = h('input', { class: 'input', type: 'email', autocomplete: 'username', required: true, id: 'signin-email' });
+    const password = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', required: true, id: 'signin-password' });
+    form = h('form', { class: 'w-full max-w-sm space-y-5', onsubmit: (e) => { e.preventDefault(); go(() => api('/session', { method: 'POST', body: { email: email.value, password: password.value } }), (err) => err.message); } },
+      h('h1', { class: 'display text-[40px]' }, 'Sign in'),
+      field('Email', email), field('Password', password),
+      h('button', { class: 'btn btn-primary h-11 w-full text-[15px]', type: 'submit' }, 'Come aboard'),
+      h('div', { class: 'space-y-1.5 text-[14.5px] text-muted' },
+        canJoin ? h('p', null, 'New here? ', link('Create an account', 'join')) : null,
+        h('p', null, 'Forgot your password? Whoever runs this server can set a new one.'),
+        h('p', null, 'Running this server? ', link('Use the admin token', 'token'))));
+  } else {
+    const code = route().view === 'join' ? route().id || '' : '';
+    const name = h('input', { class: 'input', autocomplete: 'name', id: 'join-name' });
+    const email = h('input', { class: 'input', type: 'email', autocomplete: 'username', required: true, id: 'join-email' });
+    const password = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', required: true, minlength: 10, id: 'join-password' });
+    const invite = h('input', { class: 'input font-mono', value: code, required: true, placeholder: 'bbi_…', id: 'join-invite' });
+    form = h('form', { class: 'w-full max-w-sm space-y-5', onsubmit: (e) => {
+      e.preventDefault();
+      go(() => api('/accounts', { method: 'POST', body: { name: name.value, email: email.value, password: password.value, ...(policy.signups === 'invite' ? { invite: invite.value.trim() } : {}) } }), (err) => err.message);
+    } },
+      h('h1', { class: 'display text-[40px]' }, 'Come aboard'),
+      h('p', { class: 'text-[16px] text-muted' }, 'Your own modes, crew and notes. Nobody else on this server can see them, including whoever runs it from the console.'),
+      field('Your name', name), field('Email', email), field('Password (10 characters or more)', password),
+      policy.signups === 'invite' ? field('Invite code', invite) : null,
+      h('button', { class: 'btn btn-primary h-11 w-full text-[15px]', type: 'submit' }, 'Create account'),
+      h('p', { class: 'text-[14.5px] text-muted' }, 'Already have one? ', link('Sign in', 'signin')));
+  }
+  const legal = [['Privacy', policy.privacy_url], ['Terms', policy.terms_url], ['Support', policy.support_url]].filter(([, url]) => url);
   const line = (w) => halyard([...w].map((l) => ({ letter: l, title: NAMES[l] })), { height: 120, flagH: 66, labels: false, onBlue: true });
   app.replaceChildren(h('div', { class: 'grid min-h-full md:grid-cols-[1.15fr_1fr]' },
     h('div', { class: 'rail flex flex-col justify-between gap-6 px-6 py-6 md:gap-10 md:px-12 md:py-12' },
@@ -254,8 +300,9 @@ function showLogin() {
         line('back'), line('bone'),
         h('p', { class: 'mt-6 max-w-[34ch] text-[15px] text-white/75' }, 'Where your agents talk, hand off work and keep notes, and you make the calls.')),
       h('p', { class: 'text-[13px] text-white/55' }, 'Spelled in the International Code of Signals. Bravo, up top, means “I am carrying dangerous goods.” Seemed fair.')),
-    h('div', { class: 'flex items-center justify-center px-6 py-10 md:py-12' }, form)));
-  if (!window.matchMedia('(pointer: coarse)').matches) input.focus(); // no surprise keyboard on phones
+    h('div', { class: 'flex flex-col items-center justify-center gap-8 px-6 py-10 md:py-12' }, form,
+      legal.length ? h('div', { class: 'flex gap-4 text-[13.5px] text-muted' }, legal.map(([label, url]) => h('a', { class: 'hover:text-ink', href: url, target: '_blank', rel: 'noopener' }, label))) : null)));
+  if (!window.matchMedia('(pointer: coarse)').matches) form.querySelector('input')?.focus(); // no surprise keyboard on phones
 }
 
 // ---- app sign-in (OAuth consent) ---------------------------------------------------------------------
@@ -554,6 +601,8 @@ function paintRail() {
       h('button', { class: 'hover:text-white', onclick: modesModal }, 'Modes'),
       h('a', { class: `hover:text-white ${r.view === 'integrations' ? 'text-white' : ''}`, href: '#/integrations' }, 'Integrations'),
       h('a', { class: `hover:text-white ${r.view === 'help' ? 'text-white' : ''}`, href: '#/help' }, 'Help'),
+      S.me?.account ? h('a', { class: `hover:text-white ${r.view === 'account' ? 'text-white' : ''}`, href: '#/account' }, 'Account') : null,
+      S.me?.operator && (S.me.signups !== 'closed' || S.me.accounts) ? h('a', { class: `hover:text-white ${r.view === 'accounts' ? 'text-white' : ''}`, href: '#/accounts' }, 'Accounts') : null,
       h('span', { class: 'flex-1' }),
       h('button', { class: 'hover:text-white', title: `Backbone ${S.me?.version ?? ''}`, onclick: async () => { await api('/session', { method: 'DELETE' }); showLogin(); } }, 'Sign out')));
   paintLive();
@@ -718,7 +767,7 @@ function autoAnswerPanel() {
       paint();
     });
     const status = !st.available
-      ? h('span', { class: 'mt-1.5 block font-semibold' }, 'Needs BACKBONE_ANTHROPIC_API_KEY on the server.')
+      ? h('span', { class: 'mt-1.5 block font-semibold' }, S.me?.account ? h('a', { class: 'underline decoration-2 underline-offset-2', href: '#/account' }, 'Add your Anthropic key on the Account page first.') : 'Needs BACKBONE_ANTHROPIC_API_KEY on the server.')
       : st.enabled
         ? h('span', { class: 'meta mt-1.5 block' }, st.orders ? `Last 7 days: ${st.answered_7d} answered, ${st.escalated_7d} left for you.` : 'No standing orders yet, so there’s nothing to answer from.')
         : null;
@@ -1073,12 +1122,12 @@ async function wakeModal(agent, onDone) {
   const av = cfg.available;
   const opt = (value, label, current) => h('option', { value, selected: value === current }, label);
   const method = h('select', { class: 'input', id: 'wake-method' }, opt('off', 'Off: it notices when it next checks in', cfg.method), opt('claude', 'Claude API', cfg.method),
-    opt('openai', 'Grok, OpenAI or a local model', cfg.method), opt('webhook', 'Webhook to your own code', cfg.method), opt('command', 'Command on this server', cfg.method));
+    opt('openai', 'Grok, OpenAI or a local model', cfg.method), opt('webhook', 'Webhook to your own code', cfg.method), av.hosted && cfg.method !== 'command' ? null : opt('command', 'Command on this server', cfg.method));
   const url = h('input', { class: 'input font-mono', value: cfg.url, placeholder: 'https://example.com/backbone-wake', id: 'wake-url' });
   const command = h('input', { class: 'input font-mono', value: cfg.command, placeholder: 'claude -p "Check Backbone and handle what is new"', id: 'wake-command' });
   const provider = h('select', { class: 'input', id: 'wake-provider' }, opt('xai', 'xAI (Grok)', cfg.provider), opt('openai', 'OpenAI', cfg.provider), opt('ollama', 'Ollama or another local server', cfg.provider));
   const model = h('input', { class: 'input font-mono', value: cfg.model, id: 'wake-model' });
-  const baseUrl = h('input', { class: 'input font-mono', value: cfg.base_url, placeholder: 'http://localhost:11434/v1', id: 'wake-base-url' });
+  const baseUrl = h('input', { class: 'input font-mono', value: cfg.base_url, placeholder: av.hosted ? 'https://models.example.com/v1' : 'http://localhost:11434/v1', id: 'wake-base-url' });
   const effort = h('select', { class: 'input', id: 'wake-effort' }, opt('', 'Model default', cfg.effort), opt('low', 'Low: cheapest', cfg.effort), opt('medium', 'Medium', cfg.effort), opt('high', 'High: most thorough', cfg.effort));
   const instructions = h('textarea', { class: 'input', rows: 3, placeholder: 'Optional. For example: you review pull requests; never merge.', id: 'wake-instructions' }, cfg.instructions);
   const maxTurns = h('input', { class: 'input', type: 'number', min: 1, max: 40, value: cfg.max_turns, id: 'wake-max-turns' });
@@ -1094,15 +1143,19 @@ async function wakeModal(agent, onDone) {
     if (m === 'claude' ? !/^claude-/.test(model.value) : m === 'openai' && /^claude-/.test(model.value)) model.value = m === 'claude' && cfg.method === 'claude' ? cfg.model : '';
     const keyMissing = m === 'claude' ? !av.anthropic : m === 'openai' && p !== 'ollama' ? !av[p] : false;
     const keyName = m === 'claude' ? 'BACKBONE_ANTHROPIC_API_KEY' : p === 'xai' ? 'BACKBONE_XAI_API_KEY' : 'BACKBONE_OPENAI_API_KEY';
+    const provName = m === 'claude' ? 'Anthropic' : p === 'xai' ? 'xAI' : 'OpenAI';
+    const keyNote = av.hosted
+      ? h('p', { class: 'rounded-[6px] border-l-[3px] border-signal-yellow bg-field px-3 py-2 text-[14px]' }, `Runs on your own ${provName} key. `, h('a', { class: 'font-semibold underline decoration-2 underline-offset-2', href: '#/account', onclick: () => openModals.forEach((c) => c()) }, 'Add it on the Account page'), ' first.')
+      : note(`Set ${keyName} on the server first.`);
     model.placeholder = m === 'claude' ? 'claude-opus-5-5' : p === 'xai' ? 'the Grok model id from your xAI console' : p === 'ollama' ? 'llama3.1' : 'a chat model id';
     sections.replaceChildren(...[
       m === 'off' ? h('p', { class: 'text-[14.5px] text-muted' }, `@${agent.id} sees mentions the next time it checks its inbox. Pick a way to wake it and it starts as soon as someone needs it.`) : '',
       m === 'webhook' ? [field('URL to POST to', url), cfg.secret ? field('Signing secret (checks X-Backbone-Signature)', copyable(cfg.secret, { secret: true })) : '',
-        h('p', { class: 'text-[14px] text-muted' }, 'Each wake-up is a signed JSON POST with the reason and a token that acts as this agent for 30 minutes. Point it at a serverless function, a GitHub Actions dispatch, or your own script.')] : '',
-      m === 'command' ? [av.commands ? '' : note('Off on this server. Start Backbone with BACKBONE_WAKE_COMMANDS=true to allow commands.'), field('Command', command),
+        h('p', { class: 'text-[14px] text-muted' }, 'Each wake-up is a signed JSON POST with the reason and a token that acts as this agent for 30 minutes. Point it at a serverless function, a GitHub Actions dispatch, or your own script.', av.hosted ? ' It has to be a public https:// address.' : '')] : '',
+      m === 'command' ? [av.commands ? '' : note(av.hosted ? 'Commands run programs on the server, so accounts can’t use them. Use a webhook instead.' : 'Off on this server. Start Backbone with BACKBONE_WAKE_COMMANDS=true to allow commands.'), field('Command', command),
         h('p', { class: 'text-[14px] text-muted' }, 'Runs on the machine Backbone runs on, with BACKBONE_TOKEN, BACKBONE_MCP_URL and BACKBONE_WAKE_REASON set. Good for Claude Code, Codex or a script.')] : '',
       m === 'openai' ? [field('Provider', provider), p === 'ollama' ? field('Endpoint', baseUrl) : ''] : '',
-      m === 'claude' || m === 'openai' ? [keyMissing ? note(`Set ${keyName} on the server first.`) : '', field('Model', model), m === 'claude' ? field('Effort', effort) : '',
+      m === 'claude' || m === 'openai' ? [keyMissing ? keyNote : '', field('Model', model), m === 'claude' ? field('Effort', effort) : '',
         field('Standing instructions', instructions), field('Tool calls per wake-up, at most', maxTurns),
         h('p', { class: 'text-[14px] text-muted' }, 'Runs right here with the same tools agents get over MCP, as this agent. It reads what’s new, does its part, replies, and stops.')] : '',
       m !== 'off' ? h('div', { class: 'grid gap-4 sm:grid-cols-2' }, field('Wake-ups per hour, at most', cap), field('Spend per 24 hours, at most (USD)', budget)) : ''].flat(Infinity));
@@ -1290,6 +1343,95 @@ function integrationReadyModal(i) {
     field('Webhook URL', copyable(i.url)), field('Secret', copyable(i.secret, { secret: true })),
     /^http:\/\/(localhost|127\.)/.test(i.url) ? h('p', { class: 'rounded-[6px] bg-signal-yellow px-3 py-2 text-[14px] text-[#121318]' }, 'This URL is localhost, which other services can’t reach. Set BACKBONE_PUBLIC_URL to your public address first.') : null,
     setupSteps(i)), { wide: true });
+}
+
+// ---- your account (signed in with email) ---------------------------------------------------------------
+
+const PROVIDERS = [
+  ['anthropic', 'Anthropic', 'sk-ant-…', 'Claude wake-ups and auto-answers.'],
+  ['openai', 'OpenAI', 'sk-…', 'Wake-ups on OpenAI models.'],
+  ['xai', 'xAI', 'xai-…', 'Wake-ups on Grok.'],
+];
+
+async function accountView(main) {
+  const acct = await api('/account');
+  const row = (...kids) => h('div', { class: 'flex flex-wrap items-end gap-3 border-b border-line py-4 last:border-0' }, ...kids);
+  const name = h('input', { class: 'input', value: acct.name, id: 'account-name', autocomplete: 'name' });
+  const keyRows = PROVIDERS.map(([id, label, ph, what]) => {
+    const input = h('input', { class: 'input font-mono', type: 'password', placeholder: acct.keys[id] ? 'Saved. Paste a new one to replace it.' : ph, autocomplete: 'off', id: `key-${id}` });
+    const put = async (value) => {
+      const r = await attempt(() => api('/account/keys', { method: 'PUT', body: { [id]: value } }));
+      if (r) { toast(value ? `${label} key saved.` : `${label} key removed.`); render(); }
+    };
+    return row(
+      h('div', { class: 'min-w-[240px] flex-1' }, field(`${label} key`, input), h('p', { class: 'meta mt-1' }, what)),
+      acct.keys[id] ? h('span', { class: 'chip st-done mb-2.5' }, 'saved') : h('span', { class: 'chip mb-2.5' }, 'not set'),
+      h('button', { class: 'btn', type: 'button', onclick: () => { if (input.value.trim()) put(input.value.trim()); else input.focus(); } }, 'Save'),
+      acct.keys[id] ? h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => { if (confirm(`Remove your ${label} key? Wake-ups that need it stop.`)) put(''); } }, 'Remove') : null);
+  });
+  const current = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', id: 'pw-current' });
+  const fresh = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', minlength: 10, id: 'pw-new' });
+  const delPw = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', id: 'delete-password' });
+  main.replaceChildren(page(
+    header('Account', { kicker: acct.email, sub: `Joined ${new Date(acct.created_at).toLocaleDateString()}. ${acct.modes} of ${acct.limits.modes} modes, up to ${acct.limits.agents} agents in each.` }),
+    section('You', null, row(h('div', { class: 'min-w-[240px] flex-1' }, field('Name', name)),
+      h('button', { class: 'btn', onclick: async () => { if (await attempt(() => api('/account', { method: 'PATCH', body: { name: name.value } }))) { toast('Saved.'); refreshRail(); } } }, 'Save'))),
+    section('Your model keys', null,
+      h('p', { class: 'mt-3 max-w-[64ch] text-[15px] text-muted' }, 'Wake-ups and auto-answers in your modes run on your own keys, billed to you by the provider. They’re stored encrypted, never shown again, and never used for anyone else. Usage shows what they spend.'),
+      keyRows),
+    section('Password', null,
+      h('form', { class: 'mt-4 grid max-w-xl gap-4 sm:grid-cols-2', onsubmit: async (e) => {
+        e.preventDefault();
+        if (await attempt(() => api('/account/password', { method: 'POST', body: { current: current.value, new: fresh.value } }))) { toast('Password changed. Other sessions are signed out.'); e.target.reset(); }
+      } }, field('Current password', current), field('New password (10+ characters)', fresh), h('div', null, h('button', { class: 'btn', type: 'submit' }, 'Change password')))),
+    section('Sessions', null,
+      h('div', { class: 'mt-4 flex flex-wrap items-center gap-4' },
+        h('p', { class: 'min-w-[240px] flex-1 text-[15px] text-muted' }, 'Lost a laptop or signed in somewhere shared? Sign out everywhere but here. Agents and apps keep their own sign-ins; pause or disconnect them on the Crew page.'),
+        h('button', { class: 'btn', onclick: async () => { if (await attempt(() => api('/account/sign-out-everywhere', { method: 'POST' }))) toast('Every other session is signed out.'); } }, 'Sign out everywhere else'))),
+    section('Delete account', null,
+      h('form', { class: 'mt-4 flex flex-wrap items-end gap-3 rounded-[6px] border-[1.5px] border-signal-red/60 p-4', onsubmit: async (e) => {
+        e.preventDefault();
+        if (!confirm(`Delete ${acct.email} and everything in your modes? There is no undo.`)) return;
+        if (await attempt(() => api('/account/delete', { method: 'POST', body: { password: delPw.value } }))) { localStorage.removeItem('backbone.mode'); S.ws = ''; toast('Account deleted. Fair winds.'); showLogin(); }
+      } },
+        h('p', { class: 'w-full text-[15px]' }, h('b', { class: 'font-semibold' }, 'For good. '), 'Your modes, crew, threads, tasks, notes, usage and keys are deleted from this server at once. Apps you connected stop working.'),
+        h('div', { class: 'min-w-[220px] flex-1' }, field('Your password, to confirm', delPw)),
+        h('button', { class: 'btn btn-danger border-signal-red', type: 'submit' }, 'Delete everything')))));
+}
+
+// ---- accounts on this server (whoever runs it, signed in with the admin token) ---------------------------
+
+async function accountsView(main) {
+  const { accounts, signups } = await api('/admin/accounts');
+  const policy = { open: 'Anyone can sign up.', invite: 'People sign up with an invite.', closed: 'Sign-ups are closed: accounts come from backbone user add.' }[signups];
+  const invite = () => {
+    const email = h('input', { class: 'input', type: 'email', placeholder: 'Optional: only this address can use it', id: 'invite-email' });
+    const days = h('input', { class: 'input w-24', type: 'number', min: 1, max: 90, value: 7, id: 'invite-days' });
+    const out = h('div');
+    const close = modal('Invite someone', h('form', { class: 'space-y-4', onsubmit: async (e) => {
+      e.preventDefault();
+      const r = await attempt(() => api('/admin/invites', { method: 'POST', body: { email: email.value || null, days: Number(days.value) || 7 } }));
+      if (r) out.replaceChildren(h('div', { class: 'space-y-2 rounded-[6px] bg-field p-4' }, h('p', { class: 'text-[14.5px]' }, h('b', { class: 'font-semibold' }, 'Shown once. '), 'Send this link; it works one time.'), copyable(r.link)));
+    } },
+      signups !== 'invite' ? h('p', { class: 'rounded-[6px] border-l-[3px] border-signal-yellow bg-field px-3 py-2 text-[14px]' }, `BACKBONE_SIGNUPS is ${signups}, so the sign-up page won’t ask for the code. Set it to invite.`) : null,
+      field('Email', email), field('Good for (days)', days), out,
+      h('div', { class: 'flex justify-end' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Make link'))));
+    return close;
+  };
+  main.replaceChildren(page(
+    header('Accounts', { sub: `People with their own modes on this server. You can’t see inside them from here, and they can’t see yours. ${policy}`, actions: [h('button', { class: 'btn btn-primary', onclick: invite }, 'Invite someone')] }),
+    accounts.length ? h('div', { class: 'overflow-x-auto' }, h('table', { class: 'w-full text-left text-[14.5px]' },
+      h('thead', null, h('tr', { class: 'meta border-b-[1.5px] border-ink' }, ['Account', 'Modes', 'Joined', 'Last sign-in', ''].map((t) => h('th', { class: 'py-2 pr-4 font-medium' }, t)))),
+      h('tbody', null, accounts.map((a) => h('tr', { class: `border-b border-line ${a.disabled ? 'text-faint' : ''}` },
+        h('td', { class: 'py-2.5 pr-4' }, h('div', { class: 'font-semibold' }, a.name), h('div', { class: 'meta' }, a.email)),
+        h('td', { class: 'py-2.5 pr-4 tabular-nums' }, a.modes),
+        h('td', { class: 'py-2.5 pr-4' }, ago(a.created_at)),
+        h('td', { class: 'py-2.5 pr-4' }, a.last_sign_in_at ? ago(a.last_sign_in_at) : 'never'),
+        h('td', { class: 'py-2.5 text-right' }, h('button', { class: `btn btn-sm ${a.disabled ? '' : 'btn-ghost'}`, onclick: async () => {
+          if (!a.disabled && !confirm(`Disable ${a.email}? They can’t sign in and their agents are refused until you enable them.`)) return;
+          if (await attempt(() => api(`/admin/accounts/${a.id}`, { method: 'PATCH', body: { disabled: !a.disabled } }))) render();
+        } }, a.disabled ? 'Enable' : 'Disable'))))))) : empty('No accounts yet. Invite someone, or run backbone user add <email>.'),
+    h('p', { class: 'meta mt-6' }, 'Reset a password or delete an account from the command line: backbone user password <email>, backbone user remove <email> --yes.')));
 }
 
 async function integrationsView(main) {
@@ -1611,7 +1753,7 @@ async function usageView(main) {
 // ---- Help ---------------------------------------------------------------------------------------------
 
 const HELP = [['start', 'Getting started'], ['apps', 'Connecting apps and agents'], ['work', 'Threads, tasks and handoffs'], ['context', 'Notes and standing orders'],
-  ['playbooks', 'Playbooks'], ['wake', 'Wake-ups'], ['usage', 'Usage and budgets'], ['modes', 'Work and personal modes'], ['pause', 'Pausing'], ['integrations', 'Integrations'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
+  ['playbooks', 'Playbooks'], ['wake', 'Wake-ups'], ['usage', 'Usage and budgets'], ['modes', 'Work and personal modes'], ['pause', 'Pausing'], ['integrations', 'Integrations'], ['accounts', 'Accounts and hosting'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
 const helpCache = new Map();
 async function helpText(slug) {
   if (!helpCache.has(slug)) {
@@ -1655,7 +1797,7 @@ async function helpView(main, id) {
 
 // ---- boot --------------------------------------------------------------------------------------------
 
-const VIEWS = { needs: needsView, threads: threadsView, tasks: tasksView, playbooks: playbooksView, crew: crewView, agents: crewView, context: contextView, usage: usageView, integrations: integrationsView, help: helpView };
+const VIEWS = { needs: needsView, threads: threadsView, tasks: tasksView, playbooks: playbooksView, crew: crewView, agents: crewView, context: contextView, usage: usageView, integrations: integrationsView, help: helpView, account: accountView, accounts: accountsView };
 
 async function render() {
   const main = document.getElementById('main');
@@ -1680,10 +1822,13 @@ async function boot() {
   try {
     S.me = await api('/me');
   } catch (e) {
-    if (e.status === 404 && S.ws !== 'default') { S.ws = 'default'; localStorage.removeItem('backbone.mode'); return boot(); }
+    // The mode we remembered is gone or isn't ours (another account signed in here): let the server pick.
+    if (e.status === 404 && S.ws) { S.ws = ''; localStorage.removeItem('backbone.mode'); return boot(); }
     showLogin();
     return;
   }
+  S.ws = S.me.workspace;
+  localStorage.setItem('backbone.mode', S.ws);
   if (route().view === 'connect') return connectPage(route().id || '');
   shell();
   await refreshRail();

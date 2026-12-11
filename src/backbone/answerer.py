@@ -27,10 +27,10 @@ from sqlalchemy.exc import IntegrityError
 from backbone.db.models import Agent, AutoAnswer, ContextEntry, Message, Thread, UsageRecord, Workspace, utcnow
 from backbone.runners.claude import FALLBACK_BETA
 from backbone.schemas import OWNER_ID
+from backbone.services import accounts as accounts_svc
 from backbone.services import answers as answers_svc
 from backbone.services import threads as threads_svc
 from backbone.services import usage as usage_svc
-from backbone.services import wake as wake_svc
 from backbone.services.events import Event, emit
 
 if TYPE_CHECKING:
@@ -188,7 +188,8 @@ class Answerer:
 
     async def check(self, ws: str, message_id: int) -> int | None:
         """Check one question. Returns the auto_answers id, or None when it wasn't checked at all."""
-        key = wake_svc.anthropic_key(self.settings)
+        async with self.hub.db.session() as s:
+            key = (await accounts_svc.provider_keys(s, self.settings, ws)).anthropic
         if not key:
             return None
         async with self.hub.db.session() as s:

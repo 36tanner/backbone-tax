@@ -61,6 +61,7 @@ from starlette.types import ASGIApp
 from backbone.db.models import Agent
 from backbone.hub import Hub
 from backbone.schemas import OWNER_ID, ConnectionOut
+from backbone.services import accounts as accounts_svc
 from backbone.services import agents as agents_svc
 from backbone.services import oauth as svc
 from backbone.services.errors import Forbidden, Invalid, NotFound
@@ -480,6 +481,7 @@ async def approve(body: ApproveIn, request: Request) -> dict[str, str]:
         if client is None:
             raise Invalid("That app's registration is gone. Start again from the app.")
         if body.create:
+            await accounts_svc.check_agent_quota(s, hub.settings, ws)
             created = await agents_svc.create_agent(
                 s, ws, body.agent_id, body.name, description=body.description, issue_token=False
             )

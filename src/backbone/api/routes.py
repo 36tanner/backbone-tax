@@ -11,14 +11,14 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from backbone import __version__
-from backbone.auth import SESSION_COOKIE, SessionSigner
-from backbone.db.models import Workspace
+from backbone.auth import Principal, principal_of
+from backbone.db.models import User, Workspace
 from backbone.hub import Hub
 from backbone.schemas import (
     Actor,
@@ -43,13 +43,13 @@ from backbone.schemas import (
     WakeOut,
     WorkspaceOut,
 )
+from backbone.services import accounts as accounts_svc
 from backbone.services import agents as agents_svc
 from backbone.services import context as context_svc
 from backbone.services import tasks as tasks_svc
 from backbone.services import threads as threads_svc
 from backbone.services import wake as wake_svc
 from backbone.services import workspaces as workspaces_svc
-from backbone.services.agents import tokens_equal
 from backbone.services.errors import Forbidden, Invalid
 
 router = APIRouter(prefix="/api/v1")
@@ -61,6 +61,11 @@ def hub_of(request: Request) -> Hub:
 
 def actor_of(request: Request) -> Actor:
     return request.state.actor
+
+
+def principal(request: Request) -> Principal:
+    """For owner requests: the account behind them, or the server owner (user_id None)."""
+    return principal_of(request.scope.get("state", {}))
 
 
 def require_admin(request: Request) -> Actor:
@@ -79,45 +84,26 @@ async def run[T](request: Request, fn: Callable[[AsyncSession, Actor], Awaitable
 # ---- session & health ----------------------------------------------------------------------------
 
 
-class LoginIn(BaseModel):
-    token: str
-
-
 @router.get("/health")
 async def health(request: Request) -> dict[str, Any]:
     await hub_of(request).db.ping()
     return {"ok": True, "version": __version__}
 
 
-@router.post("/session", status_code=204)
-async def login(body: LoginIn, request: Request, response: Response) -> None:
-    hub = hub_of(request)
-    if not tokens_equal(body.token.strip(), hub.settings.effective_admin_token):
-        raise Forbidden("That isn't the admin token.")
-    signer = SessionSigner(hub.settings.effective_secret_key, hub.settings.effective_admin_token)
-    response.set_cookie(
-        SESSION_COOKIE,
-        signer.issue(hub.settings.session_days),
-        max_age=hub.settings.session_days * 86400,
-        httponly=True,
-        samesite="strict",
-        secure=hub.settings.secure_cookies,
-        path="/",
-    )
-
-
-@router.delete("/session", status_code=204)
-async def logout(response: Response) -> None:
-    response.delete_cookie(SESSION_COOKIE, path="/")
-
-
 @router.get("/me")
 async def me(request: Request) -> dict[str, Any]:
     actor = actor_of(request)
     hub = hub_of(request)
+    account = None
     async with hub.db.session() as s:
         unread = await threads_svc.unread_total(s, actor)
         mode = await s.get(Workspace, actor.workspace_id)
+        user_id = principal(request).user_id if actor.is_admin else None
+        if user_id:
+            user = await s.get(User, user_id)
+            account = {"id": user.id, "email": user.email, "name": user.name} if user else None
+        operator = actor.is_admin and user_id is None
+        accounts = await accounts_svc.count_users(s) if operator else None
     return {
         "workspace": actor.workspace_id,
         "mode": {
@@ -130,6 +116,12 @@ async def me(request: Request) -> dict[str, Any]:
         "name": actor.name,
         "kind": actor.kind,
         "is_admin": actor.is_admin,
+        # Signed in with an account (None: the admin token, or an agent).
+        "account": account,
+        # Whoever runs this server: the admin token. Only they see accounts and invites.
+        "operator": operator,
+        "signups": hub.settings.signups if operator else None,
+        "accounts": accounts,
         "unread": unread,
         "version": __version__,
         "base_url": hub.settings.base_url,
@@ -166,10 +158,13 @@ async def list_agents(request: Request, include_inactive: bool = False) -> Agent
 @router.post("/agents", status_code=201)
 async def create_agent(body: AgentIn, request: Request) -> AgentCreated:
     require_admin(request)
-    return await run(
-        request,
-        lambda s, a: agents_svc.create_agent(s, a.workspace_id, body.id, body.name, body.kind, body.description),
-    )
+    settings = hub_of(request).settings
+
+    async def create(s: AsyncSession, a: Actor) -> AgentCreated:
+        await accounts_svc.check_agent_quota(s, settings, a.workspace_id)
+        return await agents_svc.create_agent(s, a.workspace_id, body.id, body.name, body.kind, body.description)
+
+    return await run(request, create)
 
 
 @router.patch("/agents/{agent_id}")
@@ -266,17 +261,20 @@ class PauseIn(BaseModel):
 
 @router.get("/workspaces")
 async def list_workspaces(request: Request) -> dict[str, list[WorkspaceOut]]:
+    """Your modes: the server's own for the admin token, an account's own for an account."""
     require_admin(request)
     async with hub_of(request).db.session() as s:
-        return {"workspaces": await workspaces_svc.list_workspaces(s)}
+        return {"workspaces": await workspaces_svc.list_workspaces(s, principal(request).user_id)}
 
 
 @router.post("/workspaces", status_code=201)
 async def create_workspace(body: WorkspaceIn, request: Request) -> WorkspaceOut:
     require_admin(request)
     hub = hub_of(request)
+    owner = principal(request).user_id
+    limit = hub.settings.account_modes if owner else workspaces_svc.MAX_WORKSPACES
     async with hub.db.session() as s:
-        out = await workspaces_svc.create_workspace(s, body.name, body.kind, body.id)
+        out = await workspaces_svc.create_workspace(s, body.name, body.kind, body.id, owner=owner, limit=limit)
     await hub.refresh_workspaces()
     return out
 
@@ -287,7 +285,13 @@ async def update_workspace(ws_id: str, body: WorkspacePatch, request: Request) -
     hub = hub_of(request)
     async with hub.db.session() as s:
         out = await workspaces_svc.update_workspace(
-            s, ws_id, name=body.name, kind=body.kind, reads_from=body.reads_from, paused=body.paused
+            s,
+            ws_id,
+            name=body.name,
+            kind=body.kind,
+            reads_from=body.reads_from,
+            paused=body.paused,
+            owner=principal(request).user_id,
         )
     await hub.refresh_workspaces()
     return out
@@ -295,11 +299,11 @@ async def update_workspace(ws_id: str, body: WorkspacePatch, request: Request) -
 
 @router.post("/pause")
 async def pause_everything(body: PauseIn, request: Request) -> dict[str, list[WorkspaceOut]]:
-    """Pause or resume every mode at once: all agents and apps are refused until resumed."""
+    """Pause or resume every one of your modes at once: all agents and apps are refused until resumed."""
     require_admin(request)
     hub = hub_of(request)
     async with hub.db.session() as s:
-        out = await workspaces_svc.pause_all(s, body.paused)
+        out = await workspaces_svc.pause_all(s, body.paused, principal(request).user_id)
     await hub.refresh_workspaces()
     return {"workspaces": out}
 
@@ -560,18 +564,19 @@ async def delete_context(entry_id: int, request: Request) -> ContextOut:
 async def stream(request: Request, all_modes: bool = Query(False, alias="all")) -> EventSourceResponse:
     """Server-sent events for the console: one 'update' per change, so views refresh instantly.
 
-    The owner can pass ?all=1 to hear every mode at once (each event names its mode)."""
+    The owner can pass ?all=1 to hear every one of their modes at once (each event names its mode)."""
     hub = hub_of(request)
     actor = actor_of(request)
     ws = actor.workspace_id
     everywhere = all_modes and actor.is_admin
+    owner = principal(request).user_id
 
     async def events() -> AsyncIterator[dict[str, str]]:
         async with hub.bus.subscribe() as queue:
             yield {"event": "ready", "data": "{}"}
             while True:
                 ev = await queue.get()
-                if ev.workspace_id != ws and not everywhere:
+                if ev.workspace_id != ws and not (everywhere and hub.owns(owner, ev.workspace_id)):
                     continue
                 payload = {**ev.as_dict(), "workspace": ev.workspace_id}
                 yield {"event": "update", "data": json.dumps(payload, default=str)}

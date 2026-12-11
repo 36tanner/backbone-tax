@@ -40,6 +40,20 @@ async def test_tools_listed_and_schema_stays_lean(server: Server) -> None:
             assert t.description and len(t.description) < 600, t.name
 
 
+async def test_every_tool_has_a_title_and_explicit_hints(server: Server) -> None:
+    """What connector directories check: a title, and readOnlyHint / destructiveHint set either way."""
+    token = await server.add_agent("claude")
+    async with server.mcp(token) as c:
+        tools = (await c.list_tools()).tools
+    for t in tools:
+        a = t.annotations
+        assert t.title and a and a.title == t.title, t.name
+        assert a.read_only_hint is not None and a.destructive_hint is not None and a.open_world_hint is False, t.name
+        assert not (a.read_only_hint and a.destructive_hint), t.name
+        assert len(t.name) <= 64
+    assert {t.name for t in tools if t.annotations.destructive_hint} == {"share_context"}
+
+
 async def test_mcp_rejects_missing_or_bad_token(server: Server) -> None:
     async with httpx2.AsyncClient() as c:
         body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}

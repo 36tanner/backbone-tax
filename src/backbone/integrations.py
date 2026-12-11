@@ -26,6 +26,7 @@ from starlette.routing import Route
 from backbone.db.models import Integration
 from backbone.hub import Hub
 from backbone.schemas import IntegrationOut
+from backbone.services import accounts as accounts_svc
 from backbone.services import integrations as svc
 from backbone.services.errors import Forbidden
 from backbone.services.integrations import Incoming
@@ -359,6 +360,7 @@ async def list_integrations(request: Request) -> dict[str, list[IntegrationOut]]
 async def create_integration(body: IntegrationIn, request: Request) -> IntegrationOut:
     hub, ws, base, key = _owner(request)
     async with hub.db.session() as s:
+        await accounts_svc.check_agent_quota(s, hub.settings, ws)  # each integration posts as its own agent
         i = await svc.create(s, ws, body.kind, body.name, body.notify)
         return svc.integration_out(i, base=base, server_key=key)
 
