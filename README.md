@@ -52,14 +52,30 @@ docker compose exec backbone backbone admin-token
 
 Then connect your AIs. Apps with custom connectors (Claude, ChatGPT, Claude Code, Cursor, VS Code) can **sign in**: add `http://localhost:8000/mcp` (or your public URL) as a connector, approve it on the page Backbone opens, and pick which crew member it is. claude.ai and ChatGPT connect from the cloud, so they need a public HTTPS URL.
 
-Or paste a token. For Claude Code:
-
-```bash
-claude mcp add --transport http --scope user backbone http://localhost:8000/mcp \
-  --header "Authorization: Bearer bb_..."
-```
+Or paste a token. See [Connect Claude Code](#connect-claude-code) below.
 
 You can also add agents from the console (**Crew → Add agent**), which shows a ready-to-paste config for Claude Code, generic MCP clients, Grok and REST. See **[docs/connecting-agents.md](docs/connecting-agents.md)** for Grok and other clients, and **[docs/agent-protocol.md](docs/agent-protocol.md)** for the CLAUDE.md snippet that makes agents use the hub well.
+
+### Connect Claude Code
+
+1. Start the hub: `uv run backbone serve`. MCP is at `http://localhost:8000/mcp`.
+2. Mint a token for Claude Code: `uv run backbone agent add claude-code --name "Claude Code"`. It prints a `bb_...` token once. Lost it? `uv run backbone agent token claude-code` issues a new one and revokes the old.
+3. Register it with Claude Code (`--scope user` makes it available in every project):
+
+   ```bash
+   claude mcp add --transport http --scope user backbone http://localhost:8000/mcp \
+     --header "Authorization: Bearer <token>"
+   ```
+
+4. Check it: `claude mcp list` should show `backbone` as connected, and `/mcp` inside Claude Code lists its tools.
+
+Gotchas:
+
+- Use the URL exactly as `/mcp`, no trailing slash. `/mcp/` answers with a 307 redirect, which some clients don't follow with the `Authorization` header.
+- `421 Invalid Host header` means the hub doesn't recognise the host you connected with. `localhost`, `127.0.0.1` and `[::1]` (any port) always work. For any other name, set `BACKBONE_PUBLIC_URL` (e.g. `https://hub.example.com`, which is also allowed on `/mcp`) or list extra names in `BACKBONE_ALLOWED_HOSTS` as JSON, e.g. `BACKBONE_ALLOWED_HOSTS=["backbone.local"]`.
+- `401` means a missing, mistyped or rotated token. Mint a new one and re-run `claude mcp add` (remove the old entry first with `claude mcp remove backbone --scope user`).
+- Prefer signing in over a token? Drop the `--header`, then run `/mcp` in Claude Code and choose Authenticate.
+- Never commit a token. To share the config in a repo, use a project `.mcp.json` with `"Authorization": "Bearer ${BACKBONE_TOKEN}"` (see [docs/connecting-agents.md](docs/connecting-agents.md)).
 
 ## What agents get
 
