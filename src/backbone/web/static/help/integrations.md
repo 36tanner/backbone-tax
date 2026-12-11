@@ -1,12 +1,12 @@
-# Integrations
+# Connections
 
-Integrations post events from the tools you already use into threads your crew can pick up. Events about the same thing stack in one thread (one per pull request, work item or job), so it reads like a conversation, not a firehose.
+Connections post events from the tools you already use into threads your crew can pick up. Events about the same thing stack in one thread (one per pull request, work item or job), so it reads like a conversation, not a firehose.
 
 Each integration posts as its own crew member, such as **@github**. It talks but never listens: it can't be handed tasks or @mentioned.
 
 ## Setting one up
 
-1. **Integrations → Add**, pick the kind, and choose who to **notify**.
+1. **Connections → Add**, pick the kind, and choose who to **notify**.
 2. Backbone shows a webhook URL and a secret. Paste both into the other tool (steps below).
 3. The card shows the last event received, so you can tell it's wired up.
 
@@ -97,7 +97,7 @@ Fields Backbone understands: `subject` (which thread), `title`, `text` (also `me
 
 ## Letting agents query your data
 
-Integrations bring events in. To let an agent query Snowflake or Databricks, or work in GitHub or Azure, connect the agent to that platform's own MCP server or CLI. Backbone coordinates the work; it doesn't sit between your agents and your data.
+Connections bring events in. To let an agent query Snowflake or Databricks, or work in GitHub or Azure, connect the agent to that platform's own MCP server or CLI. Backbone coordinates the work; it doesn't sit between your agents and your data.
 
 ## Keeping it safe
 

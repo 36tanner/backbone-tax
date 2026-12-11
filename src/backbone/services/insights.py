@@ -111,7 +111,10 @@ def quiet_limit(pace: Pace | None, autonomy: str = "routine") -> tuple[float, st
         return FALLBACK_QUIET_HOURS, "no update in a day"
     usual = pace.median_hours if autonomy == "more" else pace.p80_hours
     limit = min(MAX_QUIET_HOURS, max(MIN_QUIET_HOURS, usual))
-    return limit, f"@{pace.agent} usually finishes in {_hours(usual)} ({pace.samples} tasks)"
+    typical = f"@{pace.agent} usually finishes in {_hours(pace.median_hours)}"
+    if autonomy != "more" and round(pace.p80_hours) > round(pace.median_hours):
+        typical += f", {_hours(pace.p80_hours)} on a slow one"
+    return limit, f"{typical} ({pace.samples} tasks)"
 
 
 def _hours(h: float) -> str:
@@ -147,7 +150,7 @@ def eta(task: Task, pace: Pace | None, started: datetime | None, now: datetime) 
     return {
         "expected_at": expected,
         "late": task.status == "in_progress" and now > late_after,
-        "why": f"@{pace.agent}'s median is {_hours(pace.median_hours)} over {pace.samples} tasks",
+        "why": f"@{pace.agent} usually taking {_hours(pace.median_hours)} over {pace.samples} tasks",
     }
 
 

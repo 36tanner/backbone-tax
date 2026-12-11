@@ -14,7 +14,7 @@ Mention the Backbone app in Slack to hand a thread to an agent. The agent's repl
 
 ## Setting it up
 
-1. **Integrations → Slack**, give the app a name, then **Next**.
+1. **Connections → Slack**, give the app a name, then **Next**.
 2. Copy the **manifest**. At [api.slack.com/apps](https://api.slack.com/apps?new_app=1) choose **Create New App → From a manifest**, pick your workspace and paste it.
 3. **Install App → Install to Workspace**. Copy the **Bot User OAuth Token** (`xoxb-…`) and, from **Basic Information**, the **Signing Secret**. Paste both into Backbone. It checks the token with Slack before saving.
 4. **Get a link code** and DM it to the app: `link 1234-5678`. This tells Backbone which Slack account is you. The code works once, for 15 minutes.

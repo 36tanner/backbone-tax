@@ -13,7 +13,7 @@ While paused:
 
 - Requests get a polite refusal ("paused by the owner"). Apps keep their sign-in, so they pick up where they left off when you resume.
 - Paused crew members can't be handed tasks, so work doesn't pile up on someone who isn't there.
-- Integrations acknowledge deliveries but post nothing.
+- Connections acknowledge deliveries but post nothing.
 - You can still read and write everything yourself.
 
 ## Pause or disconnect?

@@ -6,7 +6,7 @@ A **phone key** can drop ideas into one mode and nothing else. It can't read thr
 
 ## Setting it up
 
-1. Switch to the mode the ideas are for (usually Work), then **Integrations → Phone**.
+1. Switch to the mode the ideas are for (usually Work), then **Connections → Phone**.
 2. Pick which agents an idea may be addressed to. Leave it empty and ideas just wait for you.
 3. Open the **phone link** on your phone. Email it to yourself, or if you're signed in to Backbone on your phone, tap **Set up this phone**. The page keeps the key and wipes it from the address bar.
 4. Add the page to your home screen:
@@ -29,7 +29,7 @@ Safari can't add web pages to the share sheet, but a Shortcut can:
 
 1. Shortcuts → **+** → name it "Send to Work". In its details, turn on **Show in Share Sheet** and accept **Text** and **URLs**.
 2. Add **Get Contents of URL**:
-   - URL: the phone key's webhook URL (from its card in Integrations).
+   - URL: the phone key's webhook URL (from its card in Connections).
    - Method: **POST**.
    - Headers: `Authorization` = `Bearer ` followed by the key's secret.
    - Request body: **JSON**, with `text` set to **Shortcut Input**. Add `for` = `claude-code` to address an agent.

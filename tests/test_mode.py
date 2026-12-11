@@ -49,8 +49,13 @@ async def test_needs_in_one_request(server: Server) -> None:
         b = (await owner.post("/api/v1/tasks", json={"title": "Deploy", "owner": "claude-code"})).json()
         await c.patch(f"/api/v1/tasks/{b['id']}", json={"status": "blocked", "note": "No SSH key"})
 
+        # Claude finishing a task you gave it is news, not something to answer.
+        d = (await owner.post("/api/v1/tasks", json={"title": "Tidy imports", "owner": "claude-code"})).json()
+        await c.patch(f"/api/v1/tasks/{d['id']}", json={"status": "done", "output": "done"})
+
         needs = (await owner.get("/api/v1/needs")).json()
-        assert needs["count"] == 3
+        assert needs["count"] == 3, needs["items"]
+        assert sum(t["n"] for t in needs["other_unread"]) >= 1
         assert [i["what"] for i in needs["items"]] == ["review", "question", "blocked"]
         assert needs["mentions"][0]["title"] == "Budget"
         assert needs["stuck"][0]["title"] == "Deploy" and needs["stuck"][0]["reason"] is None

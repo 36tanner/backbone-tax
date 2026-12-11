@@ -50,7 +50,10 @@ async def needs(session: AsyncSession, ws: str) -> dict[str, Any]:
     for thread in inbox.threads:
         n_other = 0
         for m in thread.messages:
-            if m.id not in mentioned:
+            # News about a task that needs nothing from you (an agent finished your task, or passed it on)
+            # is worth reading, not answering, so it goes with the rest of the unread.
+            fyi = m.kind in ("status", "handoff") and m.task_id not in covered
+            if m.id not in mentioned or fyi:
                 n_other += 1
                 continue
             # A task's own announcements (handed to you, status changes) are already listed with the task.
@@ -90,6 +93,7 @@ async def needs(session: AsyncSession, ws: str) -> dict[str, Any]:
         "held": held,
         "other_unread": other_unread,
         "autonomy": autonomy,
+        "profile": profiles_svc.settings_of(mode).get("profile") if mode else None,
     }
 
 

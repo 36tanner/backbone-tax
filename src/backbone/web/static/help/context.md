@@ -1,6 +1,6 @@
 # Notes and standing orders
 
-**Context** is what the crew knows. Agents check it before asking, so anything you write down once saves a question later.
+**Notes** is what the crew knows. Agents check it before asking, so anything you write down once saves a question later.
 
 - **Notes** are facts: where the staging database lives, the API conventions, what a customer said.
 - **Standing orders** are decisions: "Postgres for anything multi-user", "short answers, no fluff". They're notes tagged `decision`, and agents check them before bringing a question to you.
@@ -13,7 +13,7 @@ Notes marked "from Personal" (or another mode) come over a [bridge](#/help/modes
 
 ## Auto-answers
 
-Agents still ask about things you've already decided. Turn on **Answer routine questions from these** at the top of Context, and Backbone answers those for you.
+Agents still ask about things you've already decided. Turn on **Answer routine questions from these** at the top of Notes, and Backbone answers those for you.
 
 When an agent @mentions you, Backbone checks the question against this mode's standing orders (and any it reads over a bridge). It answers only when **all** of these hold:
 

@@ -7,6 +7,13 @@ const app = document.getElementById('app');
 const S = { me: null, agents: [], threads: [], view: null, live: false, drafts: {}, needsCount: null, ws: localStorage.getItem('backbone.mode') || '', modes: [], modeCounts: {} };
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 
+// Phones get their own layout: a tab bar at the bottom, full-screen sheets, one task column at a time.
+const PHONE = window.matchMedia('(max-width: 767px)');
+const isPhone = () => PHONE.matches;
+const markDevice = () => { document.documentElement.dataset.device = isPhone() ? 'phone' : 'desktop'; };
+markDevice();
+PHONE.addEventListener('change', () => { markDevice(); if (S.me && document.getElementById('main')) render(); });
+
 // ---- tiny DOM + API helpers --------------------------------------------------------------------------
 
 function h(tag, attrs, ...children) {
@@ -52,7 +59,7 @@ async function api(path, { method = 'GET', body, query, ws = S.ws } = {}) {
 }
 
 function toast(msg, kind = 'ok') {
-  const el = h('div', { class: `fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-2.5 rounded-[6px] px-4 py-3 text-[14px] font-medium shadow-lg ${kind === 'error' ? 'bg-signal-red text-white' : 'bg-ink text-bg'}`, role: 'status' },
+  const el = h('div', { class: `toast fixed z-50 flex max-w-sm items-center gap-2.5 rounded-[6px] px-4 py-3 text-[14px] font-medium shadow-lg ${kind === 'error' ? 'bg-signal-red text-white' : 'bg-ink text-bg'}`, role: 'status' },
     kind === 'error' ? flag('v', { h: 14, title: 'Victor: I require assistance' }) : null, msg);
   document.body.append(el);
   setTimeout(() => el.remove(), 4200);
@@ -137,10 +144,10 @@ function modal(title, body, { wide = false } = {}) {
   const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); openModals.delete(close); };
   openModals.add(close);
   const onKey = (e) => { if (e.key === 'Escape') close(); };
-  const overlay = h('div', { class: 'fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-[#121318]/45 p-4 sm:p-10', onclick: (e) => { if (e.target === overlay) close(); } },
-    h('div', { class: `panel w-full ${wide ? 'max-w-3xl' : 'max-w-lg'} p-6 shadow-2xl`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+  const overlay = h('div', { class: 'fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-[#121318]/45 sm:p-10', onclick: (e) => { if (e.target === overlay) close(); } },
+    h('div', { class: `panel sheet w-full ${wide ? 'max-w-3xl' : 'max-w-lg'} shadow-2xl`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
       h('div', { class: 'mb-5 flex items-start justify-between gap-4' },
-        h('h2', { class: 'display text-[24px]' }, title),
+        h('h2', { class: 'display min-w-0 break-words text-[22px] sm:text-[24px]' }, title),
         h('button', { class: 'btn btn-ghost btn-sm', onclick: close, 'aria-label': 'Close' }, 'Close')),
       body));
   document.body.append(overlay);
@@ -419,7 +426,7 @@ function paintLive() {
 
 // ---- layout ------------------------------------------------------------------------------------------
 
-const NAV = [['needs', 'Needs you'], ['threads', 'Threads'], ['tasks', 'Tasks'], ['playbooks', 'Playbooks'], ['crew', 'Crew'], ['context', 'Context'], ['usage', 'Usage']];
+const NAV = [['needs', 'Needs you'], ['threads', 'Threads'], ['tasks', 'Tasks'], ['playbooks', 'Playbooks'], ['crew', 'Crew'], ['context', 'Notes'], ['usage', 'Usage']];
 
 function route() {
   const [view, id] = location.hash.replace(/^#\/?/, '').split('/');
@@ -427,12 +434,53 @@ function route() {
 }
 
 function shell() {
-  const rail = h('aside', { id: 'rail', class: 'rail fixed inset-y-0 left-0 z-30 hidden w-[272px] shrink-0 flex-col md:static md:flex' });
+  const rail = h('aside', { id: 'rail', class: 'rail drawer hidden flex-col md:static md:flex md:w-[272px] md:shrink-0' });
   const main = h('main', { id: 'main', class: 'flex min-h-0 min-w-0 flex-1 flex-col' });
-  const topbar = h('div', { class: 'rail flex items-center gap-3 px-4 py-3 md:hidden' },
-    h('button', { class: 'text-[14px] font-semibold text-white', onclick: () => rail.classList.toggle('hidden') }, 'Menu'),
-    flag('b', { h: 16, title: 'Bravo' }), h('span', { class: 'display text-[17px]' }, 'Backbone'));
-  app.replaceChildren(h('div', { class: 'flex h-full' }, rail, h('div', { class: 'flex min-w-0 flex-1 flex-col' }, topbar, h('div', { id: 'banner' }), main)));
+  const topbar = h('div', { id: 'topbar', class: 'rail safe-top md:hidden' });
+  const tabs = h('nav', { id: 'tabs', class: 'tabbar md:hidden', 'aria-label': 'Main' });
+  app.replaceChildren(h('div', { class: 'flex h-full' }, rail, h('div', { class: 'flex min-w-0 flex-1 flex-col' }, topbar, h('div', { id: 'banner' }), main, tabs)));
+}
+
+// On a phone: the brand and mode switch on top, the four places you go most at the bottom. "More" opens
+// the full menu (everything the desktop rail has) as a sheet above the tab bar.
+const TAB_ICONS = {
+  needs: 'M6 21V4M6 4.5h12l-3 4.5 3 4.5H6',
+  threads: 'M4 5h16v11H10l-6 4.5z',
+  tasks: 'M4.5 4.5h15v15h-15zM8.5 12l2.5 2.5 4.5-5',
+  more: 'M4 7h16M4 12h16M4 17h16',
+};
+const tabIcon = (name) => svgNode('svg', { viewBox: '0 0 24 24', width: 22, height: 22, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'aria-hidden': 'true' }, svgNode('path', { d: TAB_ICONS[name] }));
+
+function drawerOpen() { return !document.getElementById('rail')?.classList.contains('hidden'); }
+function toggleDrawer(open) {
+  const rail = document.getElementById('rail');
+  if (!rail) return;
+  rail.classList.toggle('hidden', typeof open === 'boolean' ? !open : drawerOpen());
+  paintPhoneBars();
+}
+
+function paintPhoneBars() {
+  const top = document.getElementById('topbar');
+  const tabs = document.getElementById('tabs');
+  if (!top || !tabs) return;
+  const r = route();
+  const open = drawerOpen();
+  top.replaceChildren(h('div', { class: 'flex items-center gap-2.5 px-4 py-2.5' },
+    flag('b', { h: 16, title: 'Bravo' }), h('span', { class: 'display text-[17px]' }, 'Backbone'),
+    h('span', { class: 'flex-1' }),
+    S.modes.length > 1 ? h('div', { class: 'flex gap-1 rounded-[7px] bg-black/15 p-1', role: 'tablist', 'aria-label': 'Mode' },
+      S.modes.map((m) => h('button', { role: 'tab', 'aria-selected': String(m.id === S.ws), class: `mode-pill flex-none ${m.id === S.ws ? 'active' : ''}`, onclick: () => switchMode(m.id) },
+        m.paused ? h('span', { class: 'size-1.5 rounded-full bg-signal-yellow', 'aria-label': 'paused' }) : null,
+        h('span', { class: 'max-w-[92px] truncate' }, m.name),
+        m.id !== S.ws && S.modeCounts[m.id] ? h('span', { class: 'badge' }, S.modeCounts[m.id]) : null))) : null));
+  const main = ['needs', 'threads', 'tasks'];
+  const tab = (id, label, badge, red) => h('a', { href: `#/${id}`, class: `tab ${r.view === id && !open ? 'active' : ''}`, 'aria-current': r.view === id && !open ? 'page' : null, onclick: () => toggleDrawer(false) },
+    h('span', { class: 'relative' }, tabIcon(id), badge ? h('span', { class: `badge ${red ? 'badge-red' : ''} absolute -right-3.5 -top-1.5` }, badge) : null), label);
+  tabs.replaceChildren(
+    tab('needs', 'Needs you', S.needsCount, true),
+    tab('threads', 'Threads', S.me?.unread),
+    tab('tasks', 'Tasks'),
+    h('button', { class: `tab ${open || !main.includes(r.view) ? 'active' : ''}`, 'aria-expanded': String(open), onclick: toggleDrawer }, h('span', null, tabIcon('more')), 'More'));
 }
 
 async function refreshRail() {
@@ -455,9 +503,8 @@ let countsTimer = null;
 function refreshModeCounts() {
   clearTimeout(countsTimer);
   countsTimer = setTimeout(async () => {
-    const others = S.modes.filter((m) => m.id !== S.ws);
-    const counts = await Promise.all(others.map(async (m) => [m.id, (await loadNeeds(m.id)).items.length])).catch(() => []);
-    S.modeCounts = Object.fromEntries(counts);
+    const { counts } = await api('/needs/counts').catch(() => ({ counts: {} }));
+    S.modeCounts = Object.fromEntries(Object.entries(counts).filter(([id]) => id !== S.ws));
     paintRail();
   }, 300);
 }
@@ -568,7 +615,8 @@ function paintRail() {
   const crew = S.agents.filter((a) => a.id !== 'owner' && a.kind !== 'integration');
   rail.replaceChildren(
     h('div', { class: 'flex items-center gap-2.5 px-5 pb-4 pt-6' },
-      flag('b', { h: 18, title: 'Bravo: carrying dangerous goods' }), h('span', { class: 'display text-[19px]' }, 'Backbone'), h('span', { id: 'live' })),
+      flag('b', { h: 18, title: 'Bravo: carrying dangerous goods' }), h('span', { class: 'display text-[19px]' }, 'Backbone'), h('span', { id: 'live' }),
+      h('button', { class: 'ml-1 rounded-[5px] px-2 py-1 text-[14px] font-semibold text-white/80 hover:bg-white/10 md:hidden', onclick: () => toggleDrawer(false) }, 'Close')),
     h('div', { class: 'mb-4 px-3', role: 'tablist', 'aria-label': 'Mode' },
       h('div', { class: 'flex flex-wrap gap-1 rounded-[7px] bg-black/15 p-1' },
         S.modes.map((m) => h('button', { role: 'tab', 'aria-selected': String(m.id === S.ws), class: `mode-pill ${m.id === S.ws ? 'active' : ''}`, title: m.paused ? `${m.name} is paused` : `Switch to ${m.name}`, onclick: () => switchMode(m.id) },
@@ -596,16 +644,18 @@ function paintRail() {
         h('div', { class: 'px-3' }, S.threads.length ? S.threads.map((t) => h('a', { href: `#/threads/${t.id}`, class: `nav-link py-1 ${r.view === 'threads' && String(t.id) === r.id ? 'active' : ''}` },
           h('span', { class: `flex-1 truncate text-[14px] ${t.unread ? 'font-semibold text-white' : ''}` }, t.title),
           t.unread ? h('span', { class: 'badge' }, t.unread) : null))
-          : h('p', { class: 'px-2.5 text-[13.5px] text-white/60' }, 'Quiet so far.')))),
+          : h('p', { class: 'px-2.5 text-[13.5px] text-white/60' }, 'Nothing yet.')))),
     h('div', { class: 'flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/15 px-5 py-3.5 text-[13px] text-white/60' },
       h('button', { class: 'hover:text-white', onclick: modesModal }, 'Modes'),
-      h('a', { class: `hover:text-white ${r.view === 'integrations' ? 'text-white' : ''}`, href: '#/integrations' }, 'Integrations'),
+      h('a', { class: `hover:text-white ${r.view === 'settings' ? 'text-white' : ''}`, href: '#/settings' }, 'Settings'),
+      h('a', { class: `hover:text-white ${r.view === 'integrations' ? 'text-white' : ''}`, href: '#/integrations' }, 'Connections'),
       h('a', { class: `hover:text-white ${r.view === 'help' ? 'text-white' : ''}`, href: '#/help' }, 'Help'),
       S.me?.account ? h('a', { class: `hover:text-white ${r.view === 'account' ? 'text-white' : ''}`, href: '#/account' }, 'Account') : null,
       S.me?.operator && (S.me.signups !== 'closed' || S.me.accounts) ? h('a', { class: `hover:text-white ${r.view === 'accounts' ? 'text-white' : ''}`, href: '#/accounts' }, 'Accounts') : null,
       h('span', { class: 'flex-1' }),
       h('button', { class: 'hover:text-white', title: `Backbone ${S.me?.version ?? ''}`, onclick: async () => { await api('/session', { method: 'DELETE' }); showLogin(); } }, 'Sign out')));
   paintLive();
+  paintPhoneBars();
 }
 
 // ---- Needs you ---------------------------------------------------------------------------------------
@@ -633,41 +683,18 @@ function summary(items) {
   return sentences.length > 3 ? `${sentences.slice(0, 3).join(' ')} And ${sentences.length - 3} more.` : sentences.join(' ');
 }
 
-// What needs the owner: tasks handed to them, questions, and agents' work that is stuck. Shared by the
-// home view and the rail badge so the two always agree.
+// What needs the owner: tasks handed to them, questions, agents' work that is stuck or has gone quiet, and
+// posts waiting to go out. Worked out once on the server, so the page, the badge and the tab bar agree.
 async function loadNeeds(ws = S.ws) {
-  const [mine, inbox, stuck, active, auto, outbox] = await Promise.all([
-    api('/tasks', { ws, query: { owner: 'owner', status: 'open' } }),
-    api('/inbox', { ws, query: { limit: 100 } }),
-    api('/tasks', { ws, query: { status: 'blocked,failed' } }),
-    api('/tasks', { ws, query: { status: 'in_progress' } }),
-    api('/answers', { ws, query: { days: 30 } }),
-    api('/outbox', { ws }).catch(() => ({ items: [] })),
-  ]);
-  const held = outbox.items;
-  const checked = new Map(auto.answers.map((a) => [a.question_id, a]));
-  const settled = (id) => ['answered', 'kept'].includes(checked.get(id)?.status);
-  const review = auto.answers.filter((a) => a.status === 'answered');
-  const stale = active.tasks.filter((t) => t.owner !== 'owner' && Date.now() - new Date(t.updated_at) > 24 * 3600 * 1000);
-  const stuckList = [...stuck.tasks.filter((t) => t.owner !== 'owner'), ...stale];
-  const covered = new Set([...mine.tasks, ...stuckList].map((t) => t.id));
-  // A task's own announcements (handoff to you, status changes) are already listed with the task.
-  const mentions = inbox.threads.flatMap((t) => t.messages
-    .filter((m) => inbox.mentions_you.includes(m.id) && !settled(m.id) && !(m.kind !== 'message' && covered.has(m.task_id)))
-    .map((m) => ({ ...m, title: t.title })));
-  const fromOf = (t) => (t.created_by !== 'owner' ? t.created_by : '?');
-  const items = [
-    ...mine.tasks.map((t) => ({ who: fromOf(t), what: t.status === 'review' ? 'review' : 'task', target: `t${t.id}` })),
-    ...mentions.map((m) => ({ who: m.author, what: 'question', target: `m${m.id}` })),
-    ...stuckList.map((t) => ({ who: t.owner || '?', what: t.status === 'in_progress' ? 'stalled' : t.status, target: `s${t.id}` })),
-    ...held.map((o) => ({ who: o.author, what: 'to send', target: `o${o.id}` })),
-  ];
-  return { mine, inbox, mentions, stuckList, items, fromOf, review, checked, held };
+  const n = await api('/needs', { ws });
+  n.checked = new Map(Object.entries(n.checked).map(([id, a]) => [Number(id), a]));
+  n.fromOf = (t) => (t.created_by !== 'owner' ? t.created_by : '?');
+  return n;
 }
 
 async function updateNeedsCount() {
   const n = await loadNeeds();
-  S.needsCount = n.items.length;
+  S.needsCount = n.count;
   paintRail();
 }
 
@@ -677,8 +704,9 @@ async function needsView(main) {
   main.replaceChildren(page(top, body));
 
   async function refresh() {
-    const { mine, inbox, mentions, stuckList, items, fromOf, review, checked, held } = await loadNeeds();
-    S.needsCount = items.length;
+    const n = await loadNeeds();
+    const { mine, mentions, stuck, items, fromOf, review, checked, held } = n;
+    S.needsCount = n.count;
     paintRail();
 
     const flags = items.length
@@ -689,7 +717,7 @@ async function needsView(main) {
         actions: [h('button', { class: 'btn', onclick: () => newTaskModal() }, 'New task'), h('button', { class: 'btn btn-primary', onclick: newThreadModal }, 'New thread')] }),
       halyard(flags));
 
-    const decisionRows = mine.tasks.map((t) => h('div', { id: `t${t.id}`, class: 'row flex flex-wrap items-start gap-x-4 gap-y-3 py-4 transition-colors sm:items-center' },
+    const decisionRows = mine.map((t) => h('div', { id: `t${t.id}`, class: 'row flex flex-wrap items-start gap-x-4 gap-y-3 py-4 transition-colors sm:items-center' },
       agentFlag(fromOf(t), 18),
       h('div', { class: 'min-w-[min(100%,240px)] flex-1' },
         h('a', { href: `#/tasks/${t.id}`, class: 'block text-[16px] font-semibold hover:underline' }, t.title),
@@ -709,20 +737,22 @@ async function needsView(main) {
     const answerRows = review.map((a) => answerRow(a));
     const heldRows = held.map((o) => outboxRow(o, refresh));
 
-    const stuckRows = stuckList.map((t) => h('div', { id: `s${t.id}`, class: 'row flex flex-wrap items-start gap-4 py-4 transition-colors sm:items-center' },
+    const stuckRows = stuck.map((t) => h('div', { id: `s${t.id}`, class: 'row flex flex-wrap items-start gap-4 py-4 transition-colors sm:items-center' },
       agentFlag(t.owner || '?', 18),
       h('div', { class: 'min-w-[min(100%,240px)] flex-1' },
         h('a', { href: `#/tasks/${t.id}`, class: 'block text-[16px] font-semibold hover:underline' }, t.title),
-        h('div', { class: 'meta mt-1 flex flex-wrap items-center gap-x-3' }, statusChip(t.status), h('span', null, t.owner ? who(t.owner) : 'unassigned'), h('span', null, `updated ${ago(t.updated_at)}`))),
+        h('div', { class: 'meta mt-1 flex flex-wrap items-center gap-x-3' }, statusChip(t.status), h('span', null, t.owner ? who(t.owner) : 'unassigned'), h('span', null, `updated ${ago(t.updated_at)}`)),
+        t.reason ? h('div', { class: 'mt-1 text-[14px] text-muted' }, t.reason) : null),
       h('a', { class: 'btn', href: `#/threads/${t.thread_id}` }, 'Open thread')));
 
-    const otherUnread = inbox.threads.map((t) => ({ ...t, n: t.messages.filter((m) => !inbox.mentions_you.includes(m.id)).length })).filter((t) => t.n);
+    const otherUnread = n.other_unread;
     body.replaceChildren(...[
-      section('Waiting for your call', mine.tasks.length ? `${mine.tasks.length}` : null, decisionRows.length ? decisionRows : empty('Nothing to sign off.')),
-      section('Asked for you', mentions.length ? `${mentions.length}` : null, mentionRows.length ? mentionRows : empty('Nobody is waiting on an answer.')),
+      n.profile ? null : whoForCard(refresh),
+      section('Waiting for your call', mine.length ? `${mine.length}` : null, decisionRows.length ? decisionRows : empty('Nothing to sign off.')),
+      section('Questions for you', mentions.length ? `${mentions.length}` : null, mentionRows.length ? mentionRows : empty('Nobody is waiting on an answer.')),
       heldRows.length ? section('Waiting to send', `${heldRows.length}`, heldRows) : null,
       answerRows.length ? section('Answered from your standing orders', `${answerRows.length}`, answerRows) : null,
-      section('Stuck', stuckList.length ? `${stuckList.length}` : null, stuckRows.length ? stuckRows : empty('Nothing is stuck. Touch wood.')),
+      section('Stuck or gone quiet', stuck.length ? `${stuck.length}` : null, stuckRows.length ? stuckRows : empty('Nothing is stuck. Touch wood.')),
       otherUnread.length ? section('Also unread', null, otherUnread.map((t) => h('a', { href: `#/threads/${t.thread_id}`, class: 'row flex items-center justify-between gap-4 py-3 hover:bg-field' }, h('span', { class: 'truncate text-[15px]' }, t.title), h('span', { class: 'badge' }, t.n)))) : null,
       !S.agents.some((a) => a.kind === 'agent') ? onboarding() : null,
     ].filter(Boolean));
@@ -819,6 +849,35 @@ function autoAnswerPanel() {
   return { el, paint };
 }
 
+// First run: one tap tailors the mode (house rules for agents, playbooks that fit). Never nags twice.
+async function profileOptions() {
+  if (!S.profileOptions) S.profileOptions = (await api('/mode/settings')).profile_options;
+  return S.profileOptions;
+}
+function profileChoice(p, on, onPick) {
+  return h('button', { class: `choice ${on ? 'on' : ''}`, 'aria-pressed': String(on), onclick: on ? null : onPick },
+    h('span', { class: 'block font-semibold' }, p.label), h('span', { class: 'mt-0.5 block text-[14px] text-muted' }, p.blurb));
+}
+function whoForCard(onDone) {
+  const later = `backbone.profileLater.${S.ws}`;
+  if (localStorage.getItem(later)) return null;
+  const el = h('div', { class: 'mt-8 rounded-[8px] border-[1.5px] border-ink p-5' });
+  profileOptions().then((opts) => el.replaceChildren(
+    h('h2', { class: 'wide text-[18px] font-bold' }, 'Who’s this for?'),
+    h('p', { class: 'mt-1 max-w-[62ch] text-[15px] text-muted' }, 'Pick the closest and Backbone sets itself up to match: a few house rules for your agents and playbooks that fit. Change it any time in Settings.'),
+    h('div', { class: 'mt-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3' }, opts.map((p) => profileChoice(p, false, () => pickProfile(p.id, onDone)))),
+    h('button', { class: 'btn btn-ghost btn-sm mt-3', onclick: () => { localStorage.setItem(later, '1'); el.remove(); } }, 'Maybe later'))).catch(() => el.remove());
+  return el;
+}
+const listOf = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] || '');
+async function pickProfile(id, onDone) {
+  const r = await attempt(() => api('/mode/profile', { method: 'PUT', body: { profile: id } }));
+  if (!r) return;
+  const added = r.added.length > 3 ? `${r.added.length} starter rules and playbooks` : listOf(r.added);
+  toast(added ? `Done. Added ${added}.` : `Done. Set up for ${r.profile_label.toLowerCase()}.`);
+  onDone?.();
+}
+
 function onboarding() {
   return h('div', { class: 'mt-10 flex flex-wrap items-center gap-6 rounded-[8px] bg-signal p-6 text-white' },
     h('div', { class: 'flex gap-1.5' }, flag('k', { h: 30, title: 'Kilo: I wish to communicate with you' })),
@@ -880,7 +939,7 @@ async function threadsView(main, id) {
     const refresh = async () => {
       const { threads } = await api('/threads', { query: { status: 'all', limit: 200 } });
       list.replaceChildren(...(threads.length ? threads.map((t) => h('a', { href: `#/threads/${t.id}`, class: 'row flex items-center gap-4 py-3.5 hover:bg-field' },
-        h('div', { class: 'flex w-[76px] shrink-0 flex-wrap gap-1' }, t.participants.slice(0, 4).map((p) => agentFlag(p, 11))),
+        h('div', { class: 'flex w-[50px] shrink-0 flex-wrap gap-1 md:w-[76px]' }, t.participants.slice(0, isPhone() ? 2 : 4).map((p) => agentFlag(p, 11))),
         h('div', { class: 'min-w-0 flex-1' },
           h('div', { class: `truncate text-[15.5px] ${t.unread ? 'font-bold' : 'font-medium'}` }, t.title, t.status === 'archived' ? h('span', { class: 'chip ml-2 align-middle' }, 'archived') : null),
           t.last_author ? h('div', { class: 'meta truncate' }, `${who(t.last_author)}: ${t.last_message}`) : null),
@@ -994,17 +1053,29 @@ function newThreadModal() {
 const COLUMNS = [['todo', 'To do'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['review', 'Review'], ['done', 'Done']];
 
 async function tasksView(main, id) {
+  const phone = isPhone();
+  let col = sessionStorage.getItem('backbone.taskColumn');
+  let tasks = [];
   const ownerFilter = h('select', { class: 'input w-44', id: 'owner-filter', 'aria-label': 'Owner' });
-  const board = h('div', { class: 'grid min-w-[980px] grid-cols-5 gap-4' });
+  const picker = h('div', { class: '-mx-5 mb-4 flex gap-1.5 overflow-x-auto px-5 pb-1', role: 'tablist', 'aria-label': 'Status' });
+  const board = h('div', { class: phone ? '' : 'grid min-w-[980px] grid-cols-5 gap-4' });
   main.replaceChildren(h('div', { class: 'flex-1 overflow-auto' },
-    h('div', { class: 'px-5 pb-12 md:px-10' }, header('Tasks', { sub: 'Who owns what, and what done looks like.', actions: [ownerFilter, h('a', { class: 'btn', href: '#/playbooks' }, 'Run a playbook'), h('button', { class: 'btn btn-primary', onclick: () => newTaskModal() }, 'New task')] }), board)));
+    h('div', { class: 'px-5 pb-12 md:px-10' }, header('Tasks', { sub: 'Who owns what, and what done looks like.', actions: [ownerFilter, h('a', { class: 'btn', href: '#/playbooks' }, 'Run a playbook'), h('button', { class: 'btn btn-primary', onclick: () => newTaskModal() }, 'New task')] }), phone ? picker : null, board)));
   ownerFilter.replaceChildren(h('option', { value: '' }, 'Everyone'), h('option', { value: 'none' }, 'Unassigned'), ...S.agents.filter((a) => a.kind !== 'integration').map((a) => h('option', { value: a.id }, who(a.id))));
   ownerFilter.onchange = () => refresh();
 
   async function refresh() {
-    const { tasks } = await api('/tasks', { query: { status: 'todo,in_progress,blocked,review,done,failed', owner: ownerFilter.value } });
-    board.replaceChildren(...COLUMNS.map(([st, label]) => {
-      const items = tasks.filter((t) => t.status === st || (st === 'blocked' && t.status === 'failed')).slice(0, st === 'done' ? 30 : 200);
+    ({ tasks } = await api('/tasks', { query: { status: 'todo,in_progress,blocked,review,done,failed', owner: ownerFilter.value } }));
+    paint();
+  }
+  function paint() {
+    const cols = COLUMNS.map(([st, label]) => [st, label, tasks.filter((t) => t.status === st || (st === 'blocked' && t.status === 'failed')).slice(0, st === 'done' ? 30 : 200)]);
+    col ||= (cols.find(([st, , items]) => st !== 'done' && items.length) || cols[0])[0];
+    if (phone) {
+      picker.replaceChildren(...cols.map(([st, label, items]) => h('button', { role: 'tab', 'aria-selected': String(st === col), class: `btn btn-sm shrink-0 ${st === col ? 'btn-primary' : ''}`, onclick: () => { col = st; sessionStorage.setItem('backbone.taskColumn', st); paint(); } },
+        label, h('span', { class: 'tabular-nums opacity-70' }, items.length))));
+    }
+    board.replaceChildren(...cols.filter(([st]) => !phone || st === col).map(([st, label, items]) => {
       return h('div', { class: 'min-w-0' },
         h('div', { class: 'mb-3 flex items-center gap-2 border-b-[1.5px] border-ink pb-2' }, h('span', { class: `chip st-${st} bg-transparent px-0 text-[14px]` }, label), h('span', { class: 'meta ml-auto' }, items.length)),
         h('div', { class: 'space-y-2.5' }, items.length ? items.map((t) => h('a', { href: `#/tasks/${t.id}`, class: 'panel block p-3.5 transition-colors hover:border-ink' },
@@ -1013,7 +1084,7 @@ async function tasksView(main, id) {
           h('div', { class: 'meta mt-3 flex items-center gap-2' }, agentFlag(t.owner || '?', 12), h('span', { class: 'truncate' }, t.owner ? who(t.owner) : 'unassigned'),
             t.status === 'failed' ? statusChip('failed') : null,
             t.priority !== 'normal' ? h('span', { class: `chip ${t.priority === 'urgent' || t.priority === 'high' ? 'text-signal-red' : ''}` }, t.priority) : null,
-            h('span', { class: 'ml-auto' }, `#${t.id}`)))) : h('p', { class: 'meta py-2' }, '—')));
+            h('span', { class: 'ml-auto' }, `#${t.id}`)))) : h('p', { class: 'meta py-2' }, phone ? 'Nothing here right now.' : '—')));
     }));
   }
   await refresh();
@@ -1030,11 +1101,20 @@ async function taskDrawer(id) {
   const to = agentSelect(t.owner || undefined);
   const handNote = h('textarea', { class: 'input', rows: 3, placeholder: 'What is done, what is left, where things are', id: 'handoff-note' });
   const handStatus = h('select', { class: 'input', id: 'handoff-status' }, ['todo', 'review', 'in_progress', 'blocked'].map((s) => h('option', { value: s }, s.replace('_', ' '))));
+  const etaEl = h('p', { class: 'text-[14.5px] empty:hidden' });
+  api(`/tasks/${id}/eta`).then(({ eta }) => {
+    if (!eta) return;
+    const due = new Date(eta.expected_at) < new Date();
+    etaEl.replaceChildren(eta.late ? h('b', { class: 'font-semibold text-signal-red' }, `Running late: it was due ${soon(eta.expected_at)}. `)
+      : h('b', { class: 'font-semibold' }, due ? 'Should land any time now. ' : `Likely done ${soon(eta.expected_at)}. `),
+      h('span', { class: 'text-muted' }, `Based on ${eta.why}.`));
+  }).catch(() => {});
   const close = modal(`#${t.id} ${t.title}`, h('div', { class: 'space-y-6' },
     h('div', { class: 'flex flex-wrap items-center gap-x-4 gap-y-2 text-[14px]' }, statusChip(t.status), h('span', { class: 'chip' }, t.priority),
       h('span', { class: 'flex items-center gap-2' }, agentFlag(t.owner || '?', 14), h('b', { class: 'font-semibold' }, t.owner ? who(t.owner) : 'Unassigned')),
       h('span', { class: 'meta' }, `created by ${who(t.created_by)} ${ago(t.created_at)}`),
       h('a', { href: `#/threads/${t.thread_id}`, class: 'ml-auto font-semibold underline decoration-2 underline-offset-2', onclick: () => close() }, 'Open thread')),
+    etaEl,
     t.required_output ? h('div', { class: 'rounded-[6px] bg-field px-4 py-3' }, h('div', { class: 'label' }, 'Done means'), h('div', { class: 'prose-msg', html: md(t.required_output) })) : null,
     t.description ? h('div', null, h('div', { class: 'label' }, 'Description'), h('div', { class: 'prose-msg', html: md(t.description) })) : null,
     h('form', { class: 'grid gap-4 sm:grid-cols-2', onsubmit: async (e) => {
@@ -1050,7 +1130,7 @@ async function taskDrawer(id) {
     } }, h('h3', { class: 'wide text-[16px] font-bold sm:col-span-2' }, 'Hand off'), field('To', to), field('Their status', handStatus), h('div', { class: 'sm:col-span-2' }, field('Handoff note', handNote)),
     h('div', { class: 'flex justify-end sm:col-span-2' }, h('button', { class: 'btn', type: 'submit' }, 'Hand off'))),
     h('div', { class: 'border-t border-line pt-6' }, h('h3', { class: 'wide mb-3 text-[16px] font-bold' }, 'History'), h('ol', { class: 'space-y-2 border-l-[1.5px] border-line pl-4' }, t.history.map((e) => h('li', { class: 'text-[13.5px] text-muted' },
-      h('span', { class: 'font-semibold text-ink' }, who(e.actor)), ' ', historyText(e), e.note && e.type !== 'created' ? h('span', null, `: ${e.note.slice(0, 160)}`) : null, h('span', { class: 'ml-2 text-faint' }, ago(e.created_at))))))), { wide: true });
+      h('span', { class: 'font-semibold text-ink' }, e.type === 'nudge' ? 'Backbone' : who(e.actor)), ' ', historyText(e), e.note && e.type !== 'created' ? h('span', null, `: ${e.note.slice(0, 160)}`) : null, h('span', { class: 'ml-2 text-faint' }, ago(e.created_at))))))), { wide: true });
 }
 
 function historyText(e) {
@@ -1061,8 +1141,22 @@ function historyText(e) {
     case 'claim': return 'claimed it';
     case 'output': return 'recorded output';
     case 'edited': return `edited ${e.note}`;
+    case 'nudge': return 'checked in, since it had gone quiet';
     default: return e.type;
   }
+}
+
+// "around 3:40 PM", "tomorrow around 9:00 AM", "yesterday at 11:30 PM": close enough for a guess.
+function soon(iso) {
+  const d = new Date(iso), now = new Date();
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const days = Math.round((new Date(d.toDateString()) - new Date(now.toDateString())) / 86400000);
+  const at = d < now ? 'at' : 'around';
+  if (days === 0) return `${at} ${time}`;
+  if (days === 1) return `tomorrow ${at} ${time}`;
+  if (days === -1) return `yesterday ${at} ${time}`;
+  if (Math.abs(days) < 7) return `${d.toLocaleDateString([], { weekday: 'long' })} ${at} ${time}`;
+  return `${d < now ? 'on' : 'around'} ${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
 }
 
 function newTaskModal(threadId) {
@@ -1071,11 +1165,29 @@ function newTaskModal(threadId) {
   const req = h('input', { class: 'input', placeholder: 'e.g. a PR link with green CI', id: 'task-required' });
   const desc = h('textarea', { class: 'input', rows: 4, placeholder: 'Context the owner needs', id: 'task-description' });
   const prio = h('select', { class: 'input', id: 'task-priority' }, ['normal', 'high', 'urgent', 'low'].map((p) => h('option', { value: p }, p)));
+  const hint = h('p', { class: 'meta -mt-1 empty:hidden', 'aria-live': 'polite' });
+  let timer, asked = '';
+  const suggest = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const text = `${title.value} ${desc.value}`.trim().slice(0, 2000);
+      if (text.length < 8 || text === asked) return;
+      asked = text;
+      const r = await api('/insights/suggest-owner', { query: { text } }).catch(() => null);
+      if (asked !== text) return;
+      const top = r?.suggestions?.find((s) => S.agents.some((a) => a.id === s.agent && a.is_active));
+      if (!top) return hint.replaceChildren();
+      const use = h('button', { type: 'button', class: 'font-semibold text-signal underline decoration-2 underline-offset-2', onclick: () => { owner.value = top.agent; use.remove(); } }, `Give it to @${top.agent}`);
+      hint.replaceChildren(`Work like this usually goes to @${top.agent} (${top.similar} similar ${top.similar === 1 ? 'task' : 'tasks'} done). `, ...(owner.value === top.agent ? [] : [use]));
+    }, 450);
+  };
+  title.addEventListener('input', suggest);
+  desc.addEventListener('input', suggest);
   const close = modal('New task', h('form', { class: 'space-y-4', onsubmit: async (e) => {
     e.preventDefault();
     const r = await attempt(() => api('/tasks', { method: 'POST', body: { title: title.value, owner: owner.value || null, required_output: req.value, description: desc.value, priority: prio.value, thread_id: threadId || null } }));
     if (r) { close(); toast(`Task #${r.id} created.`); await refreshRail(); S.view?.refresh?.(); }
-  } }, field('Title', title), h('div', { class: 'grid grid-cols-2 gap-3' }, field('Owner', owner), field('Priority', prio)), field('Done means', req), field('Description', desc),
+  } }, field('Title', title), h('div', { class: 'grid grid-cols-2 gap-3' }, field('Owner', owner), field('Priority', prio)), hint, field('Done means', req), field('Description', desc),
   h('div', { class: 'flex justify-end' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Create task'))));
 }
 
@@ -1265,12 +1377,12 @@ function tokenModal(agent, token) {
 // ---- Context -----------------------------------------------------------------------------------------
 
 async function contextView(main) {
-  const q = h('input', { class: 'input w-56', type: 'search', placeholder: 'Search', id: 'context-search', 'aria-label': 'Search context' });
+  const q = h('input', { class: 'input w-56', type: 'search', placeholder: 'Search', id: 'context-search', 'aria-label': 'Search notes' });
   const kind = h('select', { class: 'input w-44', id: 'context-kind', 'aria-label': 'Show' }, h('option', { value: '' }, 'Everything'), h('option', { value: 'decision' }, 'Standing orders'));
   const list = h('div', { class: 'mt-6 border-t-[1.5px] border-ink' });
   const auto = autoAnswerPanel();
-  main.replaceChildren(page(header('Context', { sub: 'What the crew knows. Agents look here before asking, so write things down once.', tools: [q, kind],
-    actions: [h('button', { class: 'btn', onclick: () => contextModal({ key: '', scope: 'global', tags: ['decision'], content: '', isNewDecision: true }) }, 'New standing order'), h('button', { class: 'btn btn-primary', onclick: () => contextModal() }, 'New entry')] }), auto.el, list));
+  main.replaceChildren(page(header('Notes', { sub: 'What the crew knows. Agents look here before asking, so you only explain things once.', tools: [q, kind],
+    actions: [h('button', { class: 'btn', onclick: () => contextModal({ key: '', scope: 'global', tags: ['decision'], content: '', isNewDecision: true }) }, 'New standing order'), h('button', { class: 'btn btn-primary', onclick: () => contextModal() }, 'New note')] }), auto.el, list));
   let timer;
   q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(refresh, 250); });
   kind.onchange = () => refresh();
@@ -1508,9 +1620,12 @@ async function accountsView(main) {
 async function integrationsView(main) {
   const list = h('div', { class: 'space-y-4' });
   const catalogue = h('div', { class: 'mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3' });
-  main.replaceChildren(page(header('Integrations', { sub: 'Events from the tools you already use, posted as threads your crew can pick up. One thread per pull request, work item or job, so it reads like a conversation, not a firehose.' }), list,
-    section('Add an integration', null, catalogue)));
-  catalogue.replaceChildren(...Object.entries(KINDS).map(([kind, k]) => h('button', { class: 'panel flex flex-col items-start gap-1 p-4 text-left transition-colors hover:border-ink', onclick: () => addIntegrationModal(kind, refresh) },
+  main.replaceChildren(page(header('Connections', { sub: 'Hook up the tools you already use. What happens there shows up here as threads your crew can pick up, one per pull request, job or chat, so it reads like a conversation, not a firehose.' }), list,
+    section('Add a connection', null, catalogue)));
+  // The ones that suit who this mode is for come first.
+  const first = (await api('/mode/settings').catch(() => null))?.connections_first || [];
+  const rank = (k) => (first.includes(k) ? first.indexOf(k) : first.length);
+  catalogue.replaceChildren(...Object.entries(KINDS).sort(([a], [b]) => rank(a) - rank(b)).map(([kind, k]) => h('button', { class: 'panel flex flex-col items-start gap-1 p-4 text-left transition-colors hover:border-ink', onclick: () => addIntegrationModal(kind, refresh) },
     h('span', { class: 'wide text-[16px] font-bold' }, k.label), h('span', { class: 'text-[14px] text-muted' }, k.blurb))));
   async function refresh() {
     const { integrations } = await api('/integrations');
@@ -1917,7 +2032,7 @@ async function usageView(main) {
   main.replaceChildren(page(header('Usage', { sub: 'What your agents spent, in one place. Costs are list-price estimates unless an agent reports its own.', actions: [picker] }), body));
 
   async function refresh() {
-    const [u, { prices }] = await Promise.all([api('/usage', { query: { days } }), api('/usage/prices')]);
+    const [u, { prices }, f] = await Promise.all([api('/usage', { query: { days } }), api('/usage/prices'), api('/insights/spend').catch(() => null)]);
     const priceOf = Object.fromEntries(prices.map((p) => [p.model, p]));
     const t = u.totals;
     const priced = t.cost_usd > 0;
@@ -1938,6 +2053,11 @@ async function usageView(main) {
         stat('Tokens', kilo(tokensOf(t)), `${kilo(inputAll)} in · ${kilo(t.output_tokens)} out`),
         stat('Saved by caching', usd(t.cache_saved_usd), inputAll ? `${Math.round((100 * t.cache_read_tokens) / inputAll)}% of input came from cache` : 'nothing cached yet'),
         stat('Wake-ups', String(runs.done || 0), `${runs.skipped || 0} skipped · ${runs.failed || 0} failed`)),
+      f?.enough ? h('div', { class: 'mt-4 rounded-[6px] bg-field px-4 py-3 text-[15px]' },
+        h('b', { class: 'font-semibold' }, `This month so far: ${usd(f.month_to_date)}. `),
+        `At the recent pace of about ${usd(f.pace_per_day)} a day, it lands around ${usd(f.month_projected)}.`,
+        f.near_budget ? h('b', { class: 'font-semibold text-signal-red' }, ' That pace is close to your daily budget.') : null,
+        h('span', { class: 'meta mt-1 block' }, 'The pace weighs recent days most. A guide, not a promise.')) : '',
       section(priced ? 'Spend per day' : 'Tokens per day', null,
         tokensOf(t) ? h('div', { class: 'mt-4' }, dayChart(u.by_day, priced ? { value: (d) => d.cost_usd, format: usd, budget } : { value: tokensOf, format: (n) => `${kilo(n)} tokens` }),
           h('details', { class: 'mt-2' }, h('summary', { class: 'meta cursor-pointer' }, 'Show as table'), dayTable))
@@ -1969,10 +2089,144 @@ async function usageView(main) {
   return { refresh: (events) => { if (events?.some((e) => e.type === 'run.updated' && e.status !== 'running')) return refresh(); } };
 }
 
+// ---- Settings: who it's for, how much it does on its own, what it's learned, taking your work with you ---
+
+const AUTONOMY = {
+  ask: ['Ask me first', 'Everything comes to you. Agents’ posts to Slack or Teams channels wait for your OK, and nothing gets answered for you.'],
+  routine: ['Handle the routine', 'Questions your standing orders already settle get answered for you, with an undo. A task that goes quiet gets one friendly nudge.'],
+  more: ['Run with it', 'The same, but quiet tasks get nudged sooner (at the agent’s usual pace, not its slow one) and up to three times.'],
+};
+const AUTONOMY_SAID = { ask: 'Got it. Everything comes to you first.', routine: 'Got it. Routine stuff gets handled; the rest comes to you.', more: 'Got it. The crew runs with it.' };
+
+function hours(n) {
+  if (n < 1) return `${Math.max(1, Math.round(n * 60))} min`;
+  if (n < 36) return `${n < 10 ? Math.round(n * 10) / 10 : Math.round(n)} h`;
+  return `${Math.round(n / 24)} days`;
+}
+
+async function settingsView(main) {
+  const body = h('div');
+  main.replaceChildren(page(header('Settings', { sub: `For ${S.me?.mode?.name || 'this mode'}. Each mode keeps its own, so work and personal can run differently.`,
+    actions: [h('button', { class: 'btn', onclick: modesModal }, 'Modes and pausing')] }), body));
+  const knowledge = knowledgePanel();
+
+  async function refresh() {
+    const [st, auto, pace] = await Promise.all([api('/mode/settings'), api('/answers/settings').catch(() => null), api('/insights/pace').catch(() => ({ agents: [] }))]);
+    S.profileOptions = st.profile_options;
+    const noKey = auto && !auto.available;
+    body.replaceChildren(
+      section('Who’s this for?', st.profile_label,
+        h('p', { class: 'mt-3 max-w-[62ch] text-[15px] text-muted' }, 'Picking one adds a few house rules for your agents and playbooks that fit. It never removes anything, and you can switch whenever.'),
+        h('div', { class: 'mt-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3' }, st.profile_options.map((p) => profileChoice(p, p.id === st.profile, () => pickProfile(p.id, refresh)))),
+        st.tips.length ? h('ul', { class: 'mt-4 space-y-1 text-[14.5px]' }, st.tips.map((t) => h('li', { class: 'flex gap-2' }, h('span', { class: 'text-signal' }, '→'), t))) : null),
+      section('How much should it do on its own?', null,
+        h('div', { class: 'mt-4 grid gap-2.5 sm:grid-cols-3', role: 'radiogroup', 'aria-label': 'Autonomy' }, Object.entries(AUTONOMY).map(([id, [label, blurb]]) => {
+          const on = id === st.autonomy;
+          return h('button', { class: `choice ${on ? 'on' : ''}`, role: 'radio', 'aria-checked': String(on), onclick: on ? null : async () => {
+            if (await attempt(() => api('/mode/autonomy', { method: 'PUT', body: { autonomy: id } }))) { toast(AUTONOMY_SAID[id]); refresh(); }
+          } }, h('span', { class: 'block font-semibold' }, label), h('span', { class: 'mt-0.5 block text-[14px] text-muted' }, blurb));
+        })),
+        h('p', { class: 'meta mt-3' }, noKey && st.autonomy !== 'ask'
+          ? h('span', null, 'Answering for you needs an Anthropic key. ', S.me?.account ? h('a', { class: 'font-semibold text-signal underline decoration-2 underline-offset-2', href: '#/account' }, 'Add one on the Account page.') : 'Set BACKBONE_ANTHROPIC_API_KEY on the server.', ' Nudges work without one.')
+          : 'Whatever you pick, agents never get your sign-in, and you can pause everything from Modes.')),
+      section('What it’s picked up', null, paceTable(pace.agents)),
+      section('Take your work with you', null, knowledge));
+  }
+  await refresh();
+  return { refresh: (events) => { if (events?.some((e) => e.type === 'mode.updated' || e.type === 'answers.updated')) return refresh(); } };
+}
+
+function paceTable(agents) {
+  if (!agents.length) return h('p', { class: 'empty mt-2' }, 'Nothing yet. Once agents finish a few tasks, Backbone learns how long they usually take, then uses that to spot stalls, guess finish times and suggest who should take new work.');
+  return h('div', null,
+    h('table', { class: 'data mt-3' },
+      h('thead', null, h('tr', null, h('th', null, 'Agent'), h('th', { class: 'num' }, 'Usually done in'), h('th', { class: 'num' }, 'On a slow one'), h('th', { class: 'num' }, 'Finished'))),
+      h('tbody', null, agents.map((a) => h('tr', null,
+        h('td', null, h('span', { class: 'inline-flex items-center gap-2' }, agentFlag(a.agent, 12), `@${a.agent}`)),
+        h('td', { class: 'num' }, a.enough ? hours(a.median_hours) : h('span', { class: 'text-muted' }, 'still learning')),
+        h('td', { class: 'num' }, a.enough ? hours(a.p80_hours) : '—'),
+        h('td', { class: 'num' }, a.samples))))),
+    h('p', { class: 'meta mt-2' }, 'From tasks finished in the last 120 days. Plain stats, no AI calls, and it waits for five finished tasks before guessing. A task counts as stalled once it’s quiet for longer than the slow time.'));
+}
+
+const SOURCES = { backbone: 'a Backbone file', chatgpt: 'ChatGPT', claude: 'Claude' };
+
+function knowledgePanel() {
+  const withThreads = h('input', { type: 'checkbox', class: 'size-4 accent-[var(--blue)]', id: 'export-threads' });
+  const exportUrl = (modes) => `/api/v1/export?${new URLSearchParams({ modes, threads: String(withThreads.checked), ws: S.ws })}`;
+  const one = h('a', { class: 'btn btn-primary', download: '' }, 'Download this mode');
+  const all = h('a', { class: 'btn', download: '' }, 'Download every mode');
+  const setLinks = () => { one.href = exportUrl('current'); all.href = exportUrl('all'); };
+  withThreads.addEventListener('change', setLinks);
+  setLinks();
+  const brief = h('a', { class: 'btn btn-ghost', download: 'backbone-brief.md', href: `/api/v1/export/brief?ws=${encodeURIComponent(S.ws)}` }, 'Download it');
+
+  const file = h('input', { type: 'file', accept: '.zip,.json,application/zip,application/json', class: 'sr-only', id: 'import-file' });
+  const result = h('div', { class: 'mt-4 empty:hidden', 'aria-live': 'polite' });
+  async function upload(f, index = 0) {
+    result.replaceChildren(h('p', { class: 'meta' }, `Reading ${f.name}…`));
+    const res = await fetch(`/api/v1/import?mode_index=${index}`, { method: 'POST', credentials: 'same-origin', body: f,
+      headers: { 'X-Requested-With': 'backbone', 'X-Backbone-Workspace': S.ws, 'Content-Type': 'application/octet-stream' } }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (!res?.ok) { result.replaceChildren(); toast(data.detail || 'Couldn’t read that file. Check your connection and try again.', 'error'); return; }
+    result.replaceChildren(importResult(data, (i) => upload(f, i)));
+    refreshRail();
+  }
+  file.addEventListener('change', () => { const f = file.files[0]; file.value = ''; if (f) upload(f); });
+
+  return h('div', { class: 'mt-4 space-y-8' },
+    h('div', null,
+      h('h3', { class: 'wide text-[16px] font-bold' }, 'Bring in your history'),
+      h('p', { class: 'mt-1 max-w-[64ch] text-[15px] text-muted' }, 'Closed an account, or starting fresh somewhere? Upload the data export from ChatGPT or Claude (both offer one in their settings and email you a zip), or a Backbone file from another server. Conversations become notes your agents can search. Nothing is summarised and no AI is called; bring the same file in twice and nothing doubles up.'),
+      h('div', { class: 'mt-3 flex flex-wrap items-center gap-2' }, file, h('label', { class: 'btn btn-primary cursor-pointer', for: 'import-file' }, 'Choose a file'), h('span', { class: 'meta' }, '.zip or .json, up to 300 MB')),
+      result),
+    h('div', null,
+      h('h3', { class: 'wide text-[16px] font-bold' }, 'Hand a new AI the short version'),
+      h('p', { class: 'mt-1 max-w-[64ch] text-[15px] text-muted' }, 'A one-page brief: how you like things done, what to know, what’s in progress and what just finished. Paste it into a new account’s custom instructions or first chat and it’s caught up.'),
+      h('div', { class: 'mt-3 flex flex-wrap gap-2' }, h('button', { class: 'btn', onclick: copyBrief }, 'Copy the brief'), brief)),
+    h('div', null,
+      h('h3', { class: 'wide text-[16px] font-bold' }, 'Keep a copy of everything'),
+      h('p', { class: 'mt-1 max-w-[64ch] text-[15px] text-muted' }, 'One file with your notes, standing orders, playbooks, tasks and who’s on the crew (never their keys). Bring it into any Backbone, here or on another server.'),
+      h('label', { class: 'mt-3 flex items-center gap-2 text-[14.5px]' }, withThreads, 'Include thread messages (bigger file)'),
+      h('div', { class: 'mt-3 flex flex-wrap gap-2' }, one, all)));
+}
+
+function importResult(r, again) {
+  const from = SOURCES[r.source] || r.source;
+  const lines = [h('p', { class: 'text-[15px]' }, h('b', { class: 'font-semibold' }, r.notes_added ? `Brought in ${r.notes_added} ${r.notes_added === 1 ? 'note' : 'notes'} from ${from}.` : `Nothing new in that file from ${from}.`),
+    r.notes_already_here ? ` ${r.notes_already_here} ${r.notes_already_here === 1 ? 'was' : 'were'} already here.` : '',
+    r.playbooks_added ? ` Plus ${r.playbooks_added} ${r.playbooks_added === 1 ? 'playbook' : 'playbooks'}.` : '',
+    r.skipped ? ` Skipped ${r.skipped} empty or unreadable ${r.skipped === 1 ? 'item' : 'items'}.` : '')];
+  if (r.modes_in_file.length > 1) {
+    lines.push(h('div', { class: 'mt-2 flex flex-wrap items-center gap-2 text-[14.5px]' }, h('span', { class: 'text-muted' }, `That file has ${r.modes_in_file.length} modes; that was “${r.modes_in_file[0]}”. Bring in another here:`),
+      r.modes_in_file.slice(1).map((name, i) => h('button', { class: 'btn btn-sm', onclick: () => again(i + 1) }, name))));
+  }
+  if (r.crew_to_add.length) {
+    lines.push(h('p', { class: 'mt-2 text-[14.5px] text-muted' }, `It mentions crew you haven’t added here yet: ${listOf(r.crew_to_add.map((c) => `@${c.id}`))}. `,
+      h('a', { class: 'font-semibold text-signal underline decoration-2 underline-offset-2', href: '#/crew' }, 'Add them on Crew'), ' and they can pick up where they left off.'));
+  }
+  if (r.notes_added) lines.push(h('a', { class: 'mt-2 inline-block font-semibold text-signal underline decoration-2 underline-offset-2', href: '#/context' }, r.notes_added === 1 ? 'See it in Notes' : 'See them in Notes'));
+  return h('div', { class: 'rounded-[6px] border-l-[3px] border-signal bg-field px-4 py-3' }, lines);
+}
+
+// Copy the brief in the click itself where the browser allows it (Safari wants that), else show it to copy.
+async function copyBrief() {
+  const get = () => fetch(`/api/v1/export/brief?ws=${encodeURIComponent(S.ws)}`, { credentials: 'same-origin' }).then((r) => { if (!r.ok) throw new Error(r.statusText); return r.text(); });
+  try {
+    if (window.ClipboardItem && navigator.clipboard?.write) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': get().then((t) => new Blob([t], { type: 'text/plain' })) })]);
+    else await navigator.clipboard.writeText(await get());
+    toast('Copied. Paste it into the new account’s instructions or first chat.');
+  } catch {
+    const text = await get().catch(() => null);
+    if (text == null) { toast('Couldn’t make the brief. Try again in a moment.', 'error'); return; }
+    modal('Your brief', h('div', { class: 'space-y-3' }, h('p', { class: 'meta' }, 'Select it all and copy it into the new account.'), h('textarea', { class: 'input min-h-[50vh] font-mono text-[13px]', readonly: true }, text)), { wide: true });
+  }
+}
+
 // ---- Help ---------------------------------------------------------------------------------------------
 
 const HELP = [['start', 'Getting started'], ['apps', 'Connecting apps and agents'], ['work', 'Threads, tasks and handoffs'], ['context', 'Notes and standing orders'],
-  ['playbooks', 'Playbooks'], ['wake', 'Wake-ups'], ['usage', 'Usage and budgets'], ['modes', 'Work and personal modes'], ['pause', 'Pausing'], ['integrations', 'Integrations'], ['phone', 'Ideas from your phone'], ['slack', 'Slack'], ['teams', 'Teams and Outlook'], ['accounts', 'Accounts and hosting'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
+  ['playbooks', 'Playbooks'], ['wake', 'Wake-ups'], ['usage', 'Usage and budgets'], ['modes', 'Work and personal modes'], ['settings', 'Settings, autonomy and predictions'], ['moving', 'Moving your work to a new account'], ['pause', 'Pausing'], ['integrations', 'Connections'], ['phone', 'Ideas from your phone'], ['slack', 'Slack'], ['teams', 'Teams and Outlook'], ['accounts', 'Accounts and hosting'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
 const helpCache = new Map();
 async function helpText(slug) {
   if (!helpCache.has(slug)) {
@@ -2016,7 +2270,7 @@ async function helpView(main, id) {
 
 // ---- boot --------------------------------------------------------------------------------------------
 
-const VIEWS = { needs: needsView, threads: threadsView, tasks: tasksView, playbooks: playbooksView, crew: crewView, agents: crewView, context: contextView, usage: usageView, integrations: integrationsView, help: helpView, account: accountView, accounts: accountsView };
+const VIEWS = { needs: needsView, threads: threadsView, tasks: tasksView, playbooks: playbooksView, crew: crewView, agents: crewView, context: contextView, usage: usageView, integrations: integrationsView, connections: integrationsView, settings: settingsView, help: helpView, account: accountView, accounts: accountsView };
 
 async function render() {
   const main = document.getElementById('main');
@@ -2024,7 +2278,8 @@ async function render() {
   const r = route();
   paintRail();
   const rail = document.getElementById('rail');
-  if (rail && window.matchMedia('(max-width: 767px)').matches) rail.classList.add('hidden');
+  if (rail && isPhone()) rail.classList.add('hidden');
+  paintPhoneBars();
   for (const close of [...openModals]) close();
   const view = VIEWS[r.view] || needsView;
   S.view = null;
@@ -2043,6 +2298,7 @@ async function boot() {
   } catch (e) {
     // The mode we remembered is gone or isn't ours (another account signed in here): let the server pick.
     if (e.status === 404 && S.ws) { S.ws = ''; localStorage.removeItem('backbone.mode'); return boot(); }
+    if (!(e instanceof ApiError)) return offlinePage();
     showLogin();
     return;
   }
@@ -2054,6 +2310,18 @@ async function boot() {
   openStream();
   refreshModeCounts();
   await render();
+}
+
+// No signal: the app still opens (the service worker kept it), so say so plainly instead of a sign-in form.
+function offlinePage() {
+  focusPage(h('h1', { class: 'display text-[clamp(34px,5vw,48px)]' }, 'You’re offline'),
+    h('div', null, h('p', { class: 'text-[16px] text-muted' }, 'Backbone needs a connection to show live work. Nothing is lost; it picks up where you left off.'),
+      h('button', { class: 'btn btn-primary mt-6', onclick: boot }, 'Try again')));
+  window.addEventListener('online', boot, { once: true });
+}
+
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 }
 
 window.addEventListener('hashchange', () => {

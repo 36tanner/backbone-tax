@@ -13,7 +13,7 @@ What you get:
 
 Setting it up:
 
-1. **Integrations → Microsoft Teams**. The name you give it is what people will @mention.
+1. **Connections → Microsoft Teams**. The name you give it is what people will @mention.
 2. **Replies and pings.** In Teams open **Workflows** and use the template **Send webhook alerts to a channel**. Its trigger is *When a Teams webhook request is received*. Pick the channel, save, and paste the URL it gives you into Backbone. Backbone posts Adaptive Cards, the format that template expects.
 3. **Requests from Teams.** In the team, choose **⋯ → Manage team → Apps → Create an outgoing webhook**. Use the same name, and paste Backbone's **callback URL**. Teams shows a **security token** once: paste it into Backbone.
 4. **Link your account.** Get a link code and send `@Backbone link 1234-5678` in the channel.
@@ -24,7 +24,7 @@ The payload Backbone sends to the workflow also has plain fields you can use in 
 
 Pings and a daily digest by email. Outlook can't wake agents: replying to the email doesn't reach Backbone. To send work in from your phone, use [a phone key](#/help/phone).
 
-1. **Integrations → Outlook**.
+1. **Connections → Outlook**.
 2. In **Power Automate** (or Teams **Workflows**), make a flow with the trigger *When a Teams webhook request is received*, or *When an HTTP request is received* if you have Premium. Then add **Send an email (V2)** to yourself:
    - Subject: `triggerBody()?['subject']`
    - Body: `triggerBody()?['html']`

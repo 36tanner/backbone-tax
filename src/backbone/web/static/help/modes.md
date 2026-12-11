@@ -18,7 +18,7 @@ By default modes share nothing:
 
 Sometimes you want your work agents to know how you like things done. A **bridge** lets one mode read another's **global notes and standing orders**, read-only. Nothing else crosses: no threads, no tasks, no crew, no thread-scoped notes.
 
-Open **Modes**, find the mode that should do the reading, and tick the mode it can read from. Bridged entries show up in Context marked "from Personal", and agents see them with `from_mode` set. They can read them but can't edit or delete them. If an agent writes the same key, it makes its own copy in its own mode.
+Open **Modes**, find the mode that should do the reading, and tick the mode it can read from. Bridged entries show up in Notes marked "from Personal", and agents see them with `from_mode` set. They can read them but can't edit or delete them. If an agent writes the same key, it makes its own copy in its own mode.
 
 > Bridges go one way. Work reading Personal does not let Personal read Work.
 

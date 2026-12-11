@@ -5,12 +5,11 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse, PlainTextResponse
 from mcp.server.transport_security import TransportSecuritySettings
+from starlette.middleware.gzip import GZipMiddleware
 
 from backbone import __version__
 from backbone.answerer import Answerer
@@ -23,6 +22,7 @@ from backbone.api.routes import router
 from backbone.api.usage import router as usage_router
 from backbone.auth import AuthMiddleware
 from backbone.config import Settings, load_settings
+from backbone.console import STATIC_DIR, Assets, console_routes
 from backbone.dispatch import Dispatcher
 from backbone.hub import Hub
 from backbone.integrations import capture_page, webhook_route
@@ -35,7 +35,6 @@ from backbone.oauth import router as oauth_router
 from backbone.services.errors import HubError
 
 log = logging.getLogger("backbone")
-STATIC_DIR = Path(__file__).parent / "web" / "static"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -120,14 +119,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async def openai_apps_challenge() -> PlainTextResponse:
             return PlainTextResponse(settings.openai_apps_challenge or "")
 
-    @app.get("/", include_in_schema=False)
-    async def console() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
-
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    app.router.routes.extend(console_routes())
+    app.mount("/static", Assets(directory=STATIC_DIR), name="static")
 
     # Added innermost first: AccessLog(SecurityHeaders(Auth(app))).
     app.add_middleware(AuthMiddleware, hub=hub)
     app.add_middleware(SecurityHeadersMiddleware, hsts=settings.secure_cookies)
     app.add_middleware(AccessLogMiddleware)
+    # Outermost, so everything is compressed for slow phone connections. Event streams pass through as is.
+    app.add_middleware(GZipMiddleware, minimum_size=800)
     return app
