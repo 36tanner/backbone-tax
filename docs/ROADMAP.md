@@ -4,7 +4,7 @@ The goal is a hub that helps people actually ship AI work: agents do the legwork
 
 ## Next: ship more, spend less
 
-- **Usage ledger.** See tokens and cost per agent and per task next to the work, so the expensive patterns are obvious. Claude Code can export usage metrics over OpenTelemetry (OTLP), so the hub can receive them with the agent's token for attribution. Add a per-task budget that warns the owner before a task runs away.
+- **Per-task budgets.** The ledger already ties spend to tasks. Next: a budget on a task that warns the owner in *Needs you* before it runs away, and spend shown on the task itself.
 - **Learned defaults.** Standing decisions exist today as `decision/*` context. Next: suggest a decision when you answer the same kind of question twice, apply standing decisions to low-stakes asks automatically (with an undo), and escalate only what's new or high-stakes.
 - **Proof of done.** GitHub events already land in the PR's thread. Next: link a task to that thread and treat "CI green + PR open" as evidence the output is real. Show check status on the task and in *Needs you*.
 - **More integrations.** Jira and Linear, GitLab, Sentry; Microsoft Entra ID sign-in for work modes once accounts exist.

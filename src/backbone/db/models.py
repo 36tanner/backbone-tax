@@ -15,6 +15,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -86,6 +87,8 @@ class Workspace(Base):
     # Paused: every agent and app in this mode is refused (403) until the owner resumes it. Nothing is lost.
     paused_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # Wake-ups stop once the mode's estimated spend over the last 24 hours reaches this. None: no budget.
+    daily_budget_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class WorkspaceLink(Base):
@@ -372,5 +375,52 @@ class AgentRun(Base):
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class UsageRecord(Base):
+    """Tokens an agent spent: from a wake-up run here, a report over the API, or OpenTelemetry metrics.
+
+    Cost is worked out when read, from the mode's model prices, unless the agent reported its own
+    (Claude Code does). OpenTelemetry metrics are folded into one row per agent, model and hour.
+    """
+
+    __tablename__ = "usage_records"
+    __table_args__ = (
+        _agent_fk("agent_id", "fk_usage_records_agent_agents"),
+        UniqueConstraint("workspace_id", "agent_id", "idempotency_key", name="uq_usage_records_idempotency"),
+        Index("ix_usage_records_ws_created", "workspace_id", "created_at"),
+        Index("ix_usage_records_ws_agent_created", "workspace_id", "agent_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = _ws_column()
+    agent_id: Mapped[str] = mapped_column(String(64))
+    source: Mapped[str] = mapped_column(String(16))  # run | report | otel
+    model: Mapped[str] = mapped_column(String(64), default="")
+    run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    thread_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)  # as reported; None = estimate it
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ModelPrice(Base):
+    """The owner's price for a model, per million tokens, overriding the built-in list price."""
+
+    __tablename__ = "model_prices"
+
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    model: Mapped[str] = mapped_column(String(64), primary_key=True)
+    input: Mapped[float] = mapped_column(Float)
+    output: Mapped[float] = mapped_column(Float)
+    cache_read: Mapped[float] = mapped_column(Float)
+    cache_write: Mapped[float] = mapped_column(Float)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

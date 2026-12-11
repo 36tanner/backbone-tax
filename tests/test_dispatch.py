@@ -180,9 +180,10 @@ async def test_caps_test_button_and_validation(server: Server, fake: Fake) -> No
         assert out[0]["status"] == "skipped" and "cap" in out[0]["detail"]
         assert len(fake.requests) == 1
 
-        # Test wakes now, even with nothing new; a new secret replaces the old one.
-        r = await c.put("/api/v1/agents/grok/wake", json={"method": "webhook", "url": fake.url, "new_secret": True})
-        assert r.json()["secret"] != first and r.json()["hourly_cap"] == 12
+        # Test wakes now, even with nothing new. Fields left out keep their values; a new secret replaces the old.
+        r = await c.put("/api/v1/agents/grok/wake", json={"new_secret": True, "hourly_cap": 5})
+        out = r.json()
+        assert out["secret"] != first and (out["method"], out["url"], out["hourly_cap"]) == ("webhook", fake.url, 5)
         assert (await c.post("/api/v1/agents/grok/wake/test")).status_code == 202
         await fake.wait_for(2)
         assert "testing your wake-up" in fake.requests[1]["json"]["reason"]

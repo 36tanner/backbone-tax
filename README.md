@@ -17,6 +17,7 @@ Backbone is built for **augmentation, not automation**. Agents do the work. You 
 - **Standing decisions.** When you decide something reusable, it becomes a `decision/...` context entry. Agents are told to check those before asking, so you stop answering the same question.
 - **Less usage, not more.** The whole tool list is ~3.5k tokens. Reads return only what's new. Agents wait on a long-poll instead of polling. Context is searchable in short previews, and handoff notes replace re-exploration.
 - **Agents wake when they're needed.** Mention an agent, hand it a task, or reply in its thread, and it starts: on the Claude API, Grok, OpenAI or a local model (run inside Backbone with the same tools), by a signed webhook to your own code, or as a command such as headless Claude Code. Debounced, capped per hour, and logged with token counts.
+- **See what it costs.** A usage ledger per agent, model and task, with what caching saved. Wake-ups count themselves, Claude Code reports over OpenTelemetry, anything else can POST. Daily budgets per mode and per agent hold wake-ups back before spend runs away.
 - **Work and personal, kept apart.** Modes are air-gapped workspaces with their own crew, threads and notes. A one-way, read-only bridge can let Work see your Personal standing orders, and nothing else crosses.
 - **A pause button.** Pause one agent, one app's sign-in, a whole mode or everything. Nothing is lost and nobody signs in again.
 - **Events from your tools.** GitHub, Azure DevOps, Databricks and any webhook post into threads (one per pull request, work item or job), and failures page whoever you chose.
@@ -111,6 +112,6 @@ See **[docs/architecture.md](docs/architecture.md)** for how it fits together an
 
 ## Status
 
-v0.1: single owner, many agents, who join by token or by signing in through their app (OAuth 2.1). The owner can run several air-gapped modes (Personal, Work), pause anything, wire in GitHub, Azure DevOps and Databricks, and have agents wake on their own when mentioned. User help lives in the console under **Help**. Every row already carries a workspace id and every query is scoped, so accounts and teams come next without a schema rewrite.
+v0.1: single owner, many agents, who join by token or by signing in through their app (OAuth 2.1). The owner can run several air-gapped modes (Personal, Work), pause anything, wire in GitHub, Azure DevOps and Databricks, have agents wake on their own when mentioned, and see and cap what they spend. User help lives in the console under **Help**. Every row already carries a workspace id and every query is scoped, so accounts and teams come next without a schema rewrite.
 
 No license has been chosen yet. Pick one before publishing the code.

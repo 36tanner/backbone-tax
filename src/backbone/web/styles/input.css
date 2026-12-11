@@ -33,6 +33,8 @@
   --mention-bg: #e8edf8;
   --rail: var(--blue);
   --rail-active: #1b45a8;
+  /* Chart marks: the brand blue, stepped to pass the lightness band on each surface (dataviz validator). */
+  --chart: #2a56c6;
 }
 
 /* Work mode flies a darker field, so you always know which ship you're on. */
@@ -55,6 +57,7 @@ html[data-mode="work"] { --rail: #1d1f26; --rail-active: #1d1f26; }
     --mention: #9db8ff;
     --mention-bg: #1b2440;
     --rail: var(--blue);
+    --chart: #5b82e6;
   }
   html[data-mode="work"] { --rail: #23262e; --rail-active: #121318; }
 }
@@ -68,6 +71,7 @@ html[data-mode="work"] { --rail: #1d1f26; --rail-active: #1d1f26; }
   --color-field: var(--field);
   --color-hover: var(--hover);
   --color-signal: var(--blue);
+  --color-chart: var(--chart);
   --color-signal-red: var(--red);
   --color-signal-yellow: var(--yellow);
   --font-sans: "Archivo", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -148,6 +152,17 @@ html[data-mode="work"] { --rail: #1d1f26; --rail-active: #1d1f26; }
   .wiki table { @apply my-4 w-full border-collapse text-[14.5px]; }
   .wiki th { @apply border-b-[1.5px] border-ink py-1.5 pr-4 text-left font-semibold; }
   .wiki td { @apply border-b border-line py-1.5 pr-4 align-top; }
+
+  .data { @apply w-full border-collapse text-[14.5px]; }
+  .data th { @apply border-b-[1.5px] border-ink py-1.5 pr-4 text-left text-[13px] font-semibold; }
+  .data td { @apply border-b border-line py-2 pr-4 align-top; }
+  .data .num { @apply text-right tabular-nums; }
+  .bar { fill: var(--chart); pointer-events: none; }
+  .bar-hit:hover + .bar, .bar-hit:focus + .bar { opacity: 0.75; }
+  .bar-hit { fill: transparent; cursor: default; outline: none; }
+  .chart-grid { stroke: var(--line); stroke-width: 1; }
+  .chart-ref { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
+  .chart-label { fill: var(--muted); font-size: 12px; }
 
   .log { @apply text-[13.5px] leading-snug text-muted; }
   .log .prose-msg { @apply text-[13.5px] leading-snug text-muted; }

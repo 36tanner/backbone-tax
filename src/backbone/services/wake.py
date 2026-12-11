@@ -47,6 +47,7 @@ FIELDS = (
     "instructions",
     "max_turns",
     "hourly_cap",
+    "daily_budget_usd",
 )
 
 
@@ -138,7 +139,8 @@ def _check_url(url: str, what: str) -> str:
 
 
 def _clean(settings: Settings, body: WakeIn, current: dict[str, Any]) -> dict[str, Any]:
-    cfg = {**current, **body.model_dump(include=set(FIELDS))}
+    defaults = WakeIn().model_dump(include=set(FIELDS))
+    cfg = {**defaults, **current, **body.model_dump(include=set(FIELDS), exclude_unset=True)}
     method = cfg["method"]
     if method == "webhook":
         cfg["url"] = _check_url(cfg["url"], "The webhook URL")

@@ -14,6 +14,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 
 from backbone import __version__
 from backbone.api.routes import router
+from backbone.api.usage import router as usage_router
 from backbone.auth import AuthMiddleware
 from backbone.config import Settings, load_settings
 from backbone.dispatch import Dispatcher
@@ -79,6 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse({"detail": exc.message}, status_code=exc.status_code)
 
     app.include_router(router)
+    app.include_router(usage_router)
     app.include_router(integrations_router)
     app.router.routes.append(webhook_route(hub))
     if settings.oauth_enabled:

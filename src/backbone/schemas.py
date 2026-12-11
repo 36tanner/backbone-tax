@@ -98,7 +98,7 @@ WakeMethod = Literal["off", "webhook", "command", "claude", "openai"]
 
 
 class WakeIn(BaseModel):
-    """How an agent is woken when it's @mentioned. Fields not used by the chosen method are kept as they are."""
+    """How an agent is woken when it's @mentioned. Fields you leave out keep their current values."""
 
     method: WakeMethod = "off"
     url: str = Field("", max_length=500, description="webhook: where to POST the signed wake-up.")
@@ -110,6 +110,9 @@ class WakeIn(BaseModel):
     instructions: str = Field("", max_length=4000, description="Extra standing instructions for built-in runs.")
     max_turns: int = Field(12, ge=1, le=40, description="Tool calls a built-in run may make before it stops.")
     hourly_cap: int = Field(12, ge=1, le=200, description="Wake-ups per hour before mentions wait in the inbox.")
+    daily_budget_usd: float | None = Field(
+        None, ge=0, le=100_000, description="Stop waking it once its spend over the last 24 hours reaches this."
+    )
     new_secret: bool = Field(False, description="webhook: issue a new signing secret (the old one stops working).")
 
 
@@ -142,6 +145,65 @@ class WakeOut(WakeIn):
         default={}, description="What this server can do: commands and which keys are set."
     )
     runs: list[RunOut] = []
+
+
+class UsageIn(BaseModel):
+    """Tokens an agent spent outside Backbone, for the ledger. Send cost_usd if your tool reports it."""
+
+    model: str = Field("", max_length=64)
+    input_tokens: int = Field(0, ge=0, le=10**10, description="Uncached input tokens.")
+    output_tokens: int = Field(0, ge=0, le=10**10)
+    cache_read_tokens: int = Field(0, ge=0, le=10**10)
+    cache_write_tokens: int = Field(0, ge=0, le=10**10)
+    cost_usd: float | None = Field(None, ge=0, le=100_000, description="Leave out to estimate from model prices.")
+    task_id: int | None = None
+    thread_id: int | None = None
+    idempotency_key: str | None = Field(None, max_length=128)
+
+
+class UsageTotals(BaseModel):
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    cost_usd: float = Field(0.0, description="Reported cost, plus list-price estimates for the rest.")
+    unpriced_tokens: int = Field(0, description="Tokens on models with no price, not in cost_usd.")
+    cache_saved_usd: float = Field(0.0, description="What cache reads saved against the full input price.")
+
+
+class UsageRow(UsageTotals):
+    key: str
+    label: str = ""
+    runs: int = 0
+
+
+class UsageSummary(BaseModel):
+    days: int
+    since: datetime
+    totals: UsageTotals
+    by_day: list[UsageRow]
+    by_agent: list[UsageRow]
+    by_model: list[UsageRow]
+    by_task: list[UsageRow]
+    runs: dict[str, int] = Field(description="Wake-ups in the period by outcome.")
+    unpriced_models: list[str] = []
+    daily_budget_usd: float | None = None
+    last_24h_usd: float = 0.0
+    prices_as_of: str
+
+
+class PriceIn(BaseModel):
+    """USD per million tokens."""
+
+    model: str = Field(max_length=64)
+    input: float = Field(ge=0, le=10_000)
+    output: float = Field(ge=0, le=10_000)
+    cache_read: float = Field(ge=0, le=10_000)
+    cache_write: float = Field(ge=0, le=10_000)
+
+
+class PriceOut(PriceIn):
+    custom: bool = False
 
 
 class MessageOut(BaseModel):

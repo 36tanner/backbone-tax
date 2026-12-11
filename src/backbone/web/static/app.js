@@ -372,7 +372,7 @@ function paintLive() {
 
 // ---- layout ------------------------------------------------------------------------------------------
 
-const NAV = [['needs', 'Needs you'], ['threads', 'Threads'], ['tasks', 'Tasks'], ['crew', 'Crew'], ['context', 'Context']];
+const NAV = [['needs', 'Needs you'], ['threads', 'Threads'], ['tasks', 'Tasks'], ['crew', 'Crew'], ['context', 'Context'], ['usage', 'Usage']];
 
 function route() {
   const [view, id] = location.hash.replace(/^#\/?/, '').split('/');
@@ -990,7 +990,7 @@ async function crewView(main) {
 
 const WAKE_LABELS = { webhook: 'a webhook', command: 'a command on the server', claude: 'the Claude API', openai: 'an OpenAI-compatible API' };
 const RUN_CHIP = { running: 'st-in_progress', done: 'st-done', failed: 'st-failed', skipped: 'st-todo' };
-const kilo = (n) => (n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
+const kilo = (n) => (n >= 1e8 ? `${Math.round(n / 1e6)}M` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
 
 function runRow(r) {
   const tokens = r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_write_tokens;
@@ -1019,6 +1019,7 @@ async function wakeModal(agent, onDone) {
   const instructions = h('textarea', { class: 'input', rows: 3, placeholder: 'Optional. For example: you review pull requests; never merge.', id: 'wake-instructions' }, cfg.instructions);
   const maxTurns = h('input', { class: 'input', type: 'number', min: 1, max: 40, value: cfg.max_turns, id: 'wake-max-turns' });
   const cap = h('input', { class: 'input', type: 'number', min: 1, max: 200, value: cfg.hourly_cap, id: 'wake-cap' });
+  const budget = h('input', { class: 'input tabular-nums', type: 'number', min: 0, step: 'any', value: cfg.daily_budget_usd ?? '', placeholder: 'No limit', id: 'wake-budget' });
   const note = (text) => h('p', { class: 'rounded-[6px] border-l-[3px] border-signal-yellow bg-field px-3 py-2 text-[14px]' }, text);
   const sections = h('div', { class: 'space-y-4' });
   const runs = h('div');
@@ -1040,7 +1041,7 @@ async function wakeModal(agent, onDone) {
       m === 'claude' || m === 'openai' ? [keyMissing ? note(`Set ${keyName} on the server first.`) : '', field('Model', model), m === 'claude' ? field('Effort', effort) : '',
         field('Standing instructions', instructions), field('Tool calls per wake-up, at most', maxTurns),
         h('p', { class: 'text-[14px] text-muted' }, 'Runs right here with the same tools agents get over MCP, as this agent. It reads what’s new, does its part, replies, and stops.')] : '',
-      m !== 'off' ? field('Wake-ups per hour, at most', cap) : ''].flat(Infinity));
+      m !== 'off' ? h('div', { class: 'grid gap-4 sm:grid-cols-2' }, field('Wake-ups per hour, at most', cap), field('Spend per 24 hours, at most (USD)', budget)) : ''].flat(Infinity));
   }
   method.addEventListener('change', paint);
   provider.addEventListener('change', paint);
@@ -1048,7 +1049,8 @@ async function wakeModal(agent, onDone) {
   paintRuns(cfg.runs);
   const save = async () => attempt(() => api(`/agents/${agent.id}/wake`, { method: 'PUT', body: {
     method: method.value, url: url.value, command: command.value, provider: provider.value, model: model.value, base_url: baseUrl.value,
-    effort: effort.value, instructions: instructions.value, max_turns: Number(maxTurns.value) || 12, hourly_cap: Number(cap.value) || 12 } }));
+    effort: effort.value, instructions: instructions.value, max_turns: Number(maxTurns.value) || 12, hourly_cap: Number(cap.value) || 12,
+    daily_budget_usd: budget.value === '' ? null : Number(budget.value) } }));
   const testBtn = h('button', { class: 'btn', type: 'button', onclick: async () => {
     const saved = await save();
     if (!saved || saved.method === 'off') return;
@@ -1262,10 +1264,159 @@ function editIntegrationModal(i, onDone) {
   h('div', { class: 'flex justify-end' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save'))));
 }
 
+// ---- Usage --------------------------------------------------------------------------------------------
+
+const usd = (n) => (n >= 100 ? `$${Math.round(n).toLocaleString()}` : n >= 0.1 ? `$${n.toFixed(2)}` : n > 0 ? `$${n.toFixed(n < 0.01 ? 4 : 3)}` : '$0');
+const tokensOf = (r) => r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_write_tokens;
+const shortDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+function stat(label, value, sub) {
+  return h('div', { class: 'panel p-4' }, h('div', { class: 'meta' }, label), h('div', { class: 'mt-1 text-[26px] font-semibold tabular-nums' }, value), sub ? h('div', { class: 'meta mt-1' }, sub) : null);
+}
+
+function svgNode(tag, attrs = {}, ...kids) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) el.setAttribute(k, v);
+  for (const k of kids.flat(Infinity)) if (k) el.append(k);
+  return el;
+}
+
+// One series of columns from a single baseline: daily spend (or tokens when nothing is priced).
+function dayChart(days, { value, format, budget }) {
+  // Drawn at the width it will show at, so labels stay 11px on a phone.
+  const W = Math.max(300, Math.min(920, window.innerWidth - 40)), H = W < 600 ? 160 : 200, top = 16, bottom = 26, left = 4, right = budget ? 84 : 4;
+  const max = Math.max(budget || 0, ...days.map(value)) || 1;
+  const slot = (W - left - right) / days.length;
+  const barW = Math.max(2, Math.min(24, slot - 2));
+  const y = (v) => top + (H - top - bottom) * (1 - v / max);
+  const tip = h('div', { class: 'pointer-events-none absolute z-10 hidden rounded-[6px] border border-line bg-bg px-2.5 py-1.5 shadow-lg', role: 'status' });
+  const show = (d, x) => {
+    tip.replaceChildren(h('div', { class: 'text-[15px] font-semibold tabular-nums' }, format(value(d))), h('div', { class: 'meta' }, `${shortDay(d.key)} · ${kilo(tokensOf(d))} tokens`));
+    tip.style.left = `${(x / W) * 100}%`;
+    tip.style.top = '0';
+    tip.style.transform = x > W * 0.75 ? 'translateX(-100%)' : 'translateX(8px)';
+    tip.classList.remove('hidden');
+  };
+  const hide = () => tip.classList.add('hidden');
+  const marks = days.map((d, i) => {
+    const v = value(d);
+    const x = left + i * slot + (slot - barW) / 2;
+    const yt = y(v);
+    const hgt = Math.max(0, H - bottom - yt);
+    const r = Math.min(4, hgt, barW / 2);
+    const path = hgt > 0 ? `M${x},${H - bottom} V${yt + r} Q${x},${yt} ${x + r},${yt} H${x + barW - r} Q${x + barW},${yt} ${x + barW},${yt + r} V${H - bottom} Z` : '';
+    const hit = svgNode('rect', { class: 'bar-hit', x: left + i * slot, y: top, width: slot, height: H - top - bottom, tabindex: 0, 'aria-label': `${shortDay(d.key)}: ${format(v)}` });
+    hit.addEventListener('pointerenter', () => show(d, x + barW / 2));
+    hit.addEventListener('focus', () => show(d, x + barW / 2));
+    hit.addEventListener('pointerleave', hide);
+    hit.addEventListener('blur', hide);
+    return [hit, path ? svgNode('path', { class: 'bar', d: path }) : null];
+  });
+  const labelAt = (i, anchor) => svgNode('text', { class: 'chart-label', x: left + i * slot + slot / 2, y: H - 8, 'text-anchor': anchor }, document.createTextNode(shortDay(days[i].key)));
+  const ref = budget ? [svgNode('line', { class: 'chart-ref', x1: left, x2: W - right + 6, y1: y(budget), y2: y(budget) }),
+    svgNode('text', { class: 'chart-label', x: W - right + 10, y: y(budget) + 4 }, document.createTextNode(`Budget ${format(budget)}`))] : [];
+  const svg = svgNode('svg', { viewBox: `0 0 ${W} ${H}`, class: 'block h-auto w-full', role: 'img', 'aria-label': 'Per day' },
+    svgNode('line', { class: 'chart-grid', x1: left, x2: W - right, y1: H - bottom, y2: H - bottom }), marks, ref,
+    labelAt(0, 'start'), days.length > 2 ? labelAt(Math.floor(days.length / 2), 'middle') : null, labelAt(days.length - 1, 'end'));
+  return h('div', { class: 'relative' }, svg, tip);
+}
+
+function priceModal(model, current, onDone) {
+  const num = (v, id) => h('input', { class: 'input tabular-nums', type: 'number', min: 0, step: 'any', value: v ?? '', id, required: true });
+  const fields = { input: num(current?.input, 'price-input'), output: num(current?.output, 'price-output'), cache_read: num(current?.cache_read, 'price-cache-read'), cache_write: num(current?.cache_write, 'price-cache-write') };
+  const close = modal(`Price for ${model || 'unnamed model'}`, h('form', { class: 'space-y-4', onsubmit: async (e) => {
+    e.preventDefault();
+    const body = { model, ...Object.fromEntries(Object.entries(fields).map(([k, el]) => [k, Number(el.value)])) };
+    if (await attempt(() => api('/usage/prices', { method: 'PUT', body }))) { close(); onDone(); }
+  } }, h('p', { class: 'text-[14.5px] text-muted' }, 'US dollars per million tokens, from your provider’s price page.'),
+  h('div', { class: 'grid grid-cols-2 gap-3' }, field('Input', fields.input), field('Output', fields.output), field('Cache read', fields.cache_read), field('Cache write', fields.cache_write)),
+  h('div', { class: 'flex justify-end gap-2' },
+    current?.custom ? h('button', { class: 'btn btn-ghost', type: 'button', onclick: async () => { if (await attempt(() => api(`/usage/prices/${encodeURIComponent(model)}`, { method: 'DELETE' }))) { close(); onDone(); } } }, 'Use the list price') : null,
+    h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save'))));
+}
+
+function otelHelp() {
+  const url = `${location.origin}/api/v1/otlp/v1/metrics`;
+  const bash = ['export CLAUDE_CODE_ENABLE_TELEMETRY=1', 'export OTEL_METRICS_EXPORTER=otlp', 'export OTEL_EXPORTER_OTLP_METRICS_PROTOCOL=http/json',
+    `export OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=${url}`, 'export OTEL_EXPORTER_OTLP_METRICS_HEADERS="Authorization=Bearer <agent token>"'].join('\n');
+  const ps = ['$env:CLAUDE_CODE_ENABLE_TELEMETRY="1"', '$env:OTEL_METRICS_EXPORTER="otlp"', '$env:OTEL_EXPORTER_OTLP_METRICS_PROTOCOL="http/json"',
+    `$env:OTEL_EXPORTER_OTLP_METRICS_ENDPOINT="${url}"`, '$env:OTEL_EXPORTER_OTLP_METRICS_HEADERS="Authorization=Bearer <agent token>"'].join('\n');
+  const block = (title, text) => h('div', null, h('div', { class: 'mb-1 flex items-center justify-between' }, h('span', { class: 'meta' }, title),
+    h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async (e) => { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; } }, 'Copy')),
+    h('pre', { class: 'overflow-x-auto rounded-[6px] bg-[#121318] p-3 font-mono text-[12.5px] leading-normal text-[#eceef2]' }, text));
+  return h('details', { class: 'panel mt-10 p-5' }, h('summary', { class: 'wide cursor-pointer text-[16px] font-bold' }, 'Count usage from Claude Code and other agents'),
+    h('div', { class: 'mt-4 space-y-4 text-[14.5px]' },
+      h('p', { class: 'text-muted' }, 'Wake-ups that run here are counted on their own. For Claude Code running on your machine, turn on its OpenTelemetry export before starting it, with that agent’s token. Its own cost figures land here every minute.'),
+      block('macOS / Linux', bash), block('Windows PowerShell', ps),
+      h('p', { class: 'text-muted' }, 'Anything else can POST to ', h('code', { class: 'font-mono' }, '/api/v1/usage'), ' with its token: model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, and cost_usd if it knows it.'),
+      h('a', { class: 'inline-block font-semibold text-signal underline decoration-2 underline-offset-2', href: '#/help/usage' }, 'More in Help')));
+}
+
+async function usageView(main) {
+  let days = Number(sessionStorage.getItem('backbone.usageDays')) || 30;
+  const body = h('div');
+  const picker = h('div', { class: 'flex gap-1' });
+  const paintPicker = () => picker.replaceChildren(...[7, 30, 90].map((d) => h('button', { class: `btn btn-sm ${d === days ? 'btn-primary' : ''}`, 'aria-pressed': String(d === days), onclick: () => { days = d; sessionStorage.setItem('backbone.usageDays', d); paintPicker(); refresh(); } }, `${d} days`)));
+  paintPicker();
+  main.replaceChildren(page(header('Usage', { sub: 'What your agents spent, in one place. Costs are list-price estimates unless an agent reports its own.', actions: [picker] }), body));
+
+  async function refresh() {
+    const [u, { prices }] = await Promise.all([api('/usage', { query: { days } }), api('/usage/prices')]);
+    const priceOf = Object.fromEntries(prices.map((p) => [p.model, p]));
+    const t = u.totals;
+    const priced = t.cost_usd > 0;
+    const inputAll = t.input_tokens + t.cache_read_tokens + t.cache_write_tokens;
+    const runs = u.runs || {};
+    const budget = u.daily_budget_usd;
+    const budgetInput = h('input', { class: 'input w-[140px] tabular-nums', type: 'number', min: 0, step: 'any', value: budget ?? '', placeholder: 'No budget', id: 'usage-budget', 'aria-label': 'Daily budget in dollars' });
+    const share = budget ? u.last_24h_usd / budget : 0;
+    const meterColor = share >= 1 ? 'bg-signal-red' : share >= 0.8 ? 'bg-signal-yellow' : 'bg-chart';
+    const meterFill = h('div', { class: `h-full rounded-full ${meterColor}` });
+    meterFill.style.width = `${Math.min(100, share * 100)}%`; // set through the DOM: the CSP blocks style attributes
+    const tableRow = (cells) => h('tr', null, cells.map(([v, num]) => h('td', { class: num ? 'num' : '' }, v)));
+    const dayTable = h('table', { class: 'data mt-3' }, h('thead', null, h('tr', null, h('th', null, 'Day'), h('th', { class: 'num' }, 'Tokens'), h('th', { class: 'num' }, 'Spend'))),
+      h('tbody', null, [...u.by_day].reverse().filter((d) => tokensOf(d)).map((d) => tableRow([[shortDay(d.key)], [kilo(tokensOf(d)), 1], [usd(d.cost_usd), 1]]))));
+    body.replaceChildren(
+      h('div', { class: 'grid grid-cols-2 gap-3 lg:grid-cols-4' },
+        stat('Spend', usd(t.cost_usd), t.unpriced_tokens ? `+ ${kilo(t.unpriced_tokens)} tokens with no price` : `last ${days} days`),
+        stat('Tokens', kilo(tokensOf(t)), `${kilo(inputAll)} in · ${kilo(t.output_tokens)} out`),
+        stat('Saved by caching', usd(t.cache_saved_usd), inputAll ? `${Math.round((100 * t.cache_read_tokens) / inputAll)}% of input came from cache` : 'nothing cached yet'),
+        stat('Wake-ups', String(runs.done || 0), `${runs.skipped || 0} skipped · ${runs.failed || 0} failed`)),
+      section(priced ? 'Spend per day' : 'Tokens per day', null,
+        tokensOf(t) ? h('div', { class: 'mt-4' }, dayChart(u.by_day, priced ? { value: (d) => d.cost_usd, format: usd, budget } : { value: tokensOf, format: (n) => `${kilo(n)} tokens` }),
+          h('details', { class: 'mt-2' }, h('summary', { class: 'meta cursor-pointer' }, 'Show as table'), dayTable))
+          : empty('Nothing yet. Wake-ups that run here count on their own; for agents running elsewhere, see the end of this page.')),
+      section('Daily budget', null, h('div', { class: 'mt-4 flex flex-wrap items-center gap-x-6 gap-y-3' },
+        h('form', { class: 'flex items-center gap-2', onsubmit: async (e) => { e.preventDefault(); if (await attempt(() => api('/usage/budget', { method: 'PUT', body: { daily_usd: budgetInput.value === '' ? null : Number(budgetInput.value) } }))) refresh(); } },
+          h('span', { class: 'text-[15px]' }, '$'), budgetInput, h('button', { class: 'btn btn-sm', type: 'submit' }, 'Save')),
+        h('div', { class: 'min-w-[220px] flex-1' },
+          h('div', { class: 'text-[14.5px]' }, budget ? `${usd(u.last_24h_usd)} of ${usd(budget)} in the last 24 hours` : `${usd(u.last_24h_usd)} in the last 24 hours`),
+          budget ? h('div', { class: 'mt-1.5 h-2 overflow-hidden rounded-full bg-field', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': budget, 'aria-valuenow': u.last_24h_usd, 'aria-label': 'Spend against budget' },
+            meterFill) : null)),
+        h('p', { class: 'meta mt-2' }, 'Once this mode’s spend over the last 24 hours reaches the budget, wake-ups wait until it drops. Each agent can have its own budget too, in Crew → Wake-ups.')),
+      section('By agent', null, u.by_agent.length ? h('table', { class: 'data mt-3' },
+        h('thead', null, h('tr', null, h('th', null, 'Agent'), h('th', { class: 'num' }, 'Wake-ups'), h('th', { class: 'num' }, 'Tokens'), h('th', { class: 'num' }, 'Saved by cache'), h('th', { class: 'num' }, 'Spend'))),
+        h('tbody', null, u.by_agent.map((r) => tableRow([[h('span', null, h('b', { class: 'font-semibold' }, r.label || r.key), h('span', { class: 'meta ml-2' }, `@${r.key}`))], [String(r.runs), 1], [kilo(tokensOf(r)), 1], [usd(r.cache_saved_usd), 1], [r.unpriced_tokens && !r.cost_usd ? 'no price' : usd(r.cost_usd), 1]])))) : empty('No usage in this period.')),
+      section('By model', `prices as of ${u.prices_as_of}`, u.by_model.length ? h('table', { class: 'data mt-3' },
+        h('thead', null, h('tr', null, h('th', null, 'Model'), h('th', null, 'Price per million, in / out'), h('th', { class: 'num' }, 'Tokens'), h('th', { class: 'num' }, 'Spend'), h('th', null, ''))),
+        h('tbody', null, u.by_model.map((r) => {
+          const p = priceOf[r.key];
+          return tableRow([[h('code', { class: 'font-mono text-[13.5px]' }, r.key || '(no model given)')], [p ? `$${p.input} / $${p.output}${p.custom ? ' (yours)' : ''}` : h('span', { class: 'font-semibold' }, 'No price, not in spend')],
+            [kilo(tokensOf(r)), 1], [usd(r.cost_usd), 1], [h('button', { class: 'btn btn-ghost btn-sm', onclick: () => priceModal(r.key, p, refresh) }, p ? 'Edit price' : 'Set price')]]);
+        }))) : empty('No usage in this period.')),
+      u.by_task.length ? section('Most expensive tasks', null, h('table', { class: 'data mt-3' },
+        h('thead', null, h('tr', null, h('th', null, 'Task'), h('th', { class: 'num' }, 'Tokens'), h('th', { class: 'num' }, 'Spend'))),
+        h('tbody', null, u.by_task.map((r) => tableRow([[h('a', { class: 'hover:underline', href: `#/tasks/${r.key}` }, r.label || `#${r.key}`)], [kilo(tokensOf(r)), 1], [usd(r.cost_usd), 1]]))))) : '',
+      otelHelp());
+  }
+  await refresh();
+  return { refresh: (events) => { if (events?.some((e) => e.type === 'run.updated' && e.status !== 'running')) return refresh(); } };
+}
+
 // ---- Help ---------------------------------------------------------------------------------------------
 
 const HELP = [['start', 'Getting started'], ['apps', 'Connecting apps and agents'], ['work', 'Threads, tasks and handoffs'], ['context', 'Notes and standing orders'],
-  ['wake', 'Wake-ups'], ['modes', 'Work and personal modes'], ['pause', 'Pausing'], ['integrations', 'Integrations'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
+  ['wake', 'Wake-ups'], ['usage', 'Usage and budgets'], ['modes', 'Work and personal modes'], ['pause', 'Pausing'], ['integrations', 'Integrations'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
 const helpCache = new Map();
 async function helpText(slug) {
   if (!helpCache.has(slug)) {
@@ -1309,7 +1460,7 @@ async function helpView(main, id) {
 
 // ---- boot --------------------------------------------------------------------------------------------
 
-const VIEWS = { needs: needsView, threads: threadsView, tasks: tasksView, crew: crewView, agents: crewView, context: contextView, integrations: integrationsView, help: helpView };
+const VIEWS = { needs: needsView, threads: threadsView, tasks: tasksView, crew: crewView, agents: crewView, context: contextView, usage: usageView, integrations: integrationsView, help: helpView };
 
 async function render() {
   const main = document.getElementById('main');

@@ -18,16 +18,17 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from mcp.server.mcpserver import MCPServer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backbone.db.models import Agent, AgentRun, Message, Participant, Thread, utcnow
+from backbone.db.models import Agent, AgentRun, Message, Participant, Thread, Workspace, utcnow
 from backbone.runners import RunResult, ToolBridge, WakeContext, claude, command, openai_compat, webhook
 from backbone.schemas import OWNER_ID
 from backbone.services import agents as agents_svc
+from backbone.services import usage as usage_svc
 from backbone.services import wake as wake_svc
 from backbone.services.events import Event
 
@@ -201,8 +202,9 @@ class Dispatcher:
                 reason=reason[:500],
                 thread_ids=sorted(threads),
                 model=cfg.get("model", "") if method in ("claude", "openai") else "",
+                task_id=next((m["task_id"] for m in messages if m["task_id"]), None),
             )
-            skipped = await self._over_cap(s, ws, agent_id, int(cfg.get("hourly_cap") or 12))
+            skipped = await self._over_cap(s, ws, agent_id, cfg)
             if skipped:
                 run.status, run.detail, run.finished_at = "skipped", skipped, utcnow()
             s.add(run)
@@ -223,12 +225,25 @@ class Dispatcher:
             )
         return ctx, method
 
-    async def _over_cap(self, s: AsyncSession, ws: str, agent_id: str, agent_cap: int) -> str | None:
+    async def _over_cap(self, s: AsyncSession, ws: str, agent_id: str, cfg: dict[str, Any]) -> str | None:
+        """Why this wake-up must wait (a cap or budget is reached), or None."""
+        agent_cap = int(cfg.get("hourly_cap") or 12)
         if await wake_svc.runs_since(s, ws, HOUR, agent_id) >= agent_cap:
             return f"@{agent_id} already woke {agent_cap} times this hour (its cap). The mention waits in its inbox."
         limit = self.settings.wake_hourly_limit
         if await wake_svc.runs_since(s, ws, HOUR) >= limit:
             return f"This mode reached {limit} wake-ups this hour (BACKBONE_WAKE_HOURLY_LIMIT)."
+        budget = float(cfg.get("daily_budget_usd") or 0)
+        if budget:
+            spent = await usage_svc.spend_since(s, ws, usage_svc.DAY, agent_id)
+            if spent >= budget:
+                return f"@{agent_id} spent ${spent:.2f} in the last 24 hours; its budget is ${budget:.2f}."
+        workspace = await s.get(Workspace, ws)
+        mode_budget = workspace.daily_budget_usd if workspace else None
+        if mode_budget:
+            spent = await usage_svc.spend_since(s, ws, usage_svc.DAY)
+            if spent >= mode_budget:
+                return f"This mode spent ${spent:.2f} in the last 24 hours; its budget is ${mode_budget:.2f}."
         return None
 
     async def _finish(self, run_id: int, result: RunResult) -> None:
@@ -245,6 +260,7 @@ class Dispatcher:
             run.cache_read_tokens = result.cache_read_tokens
             run.cache_write_tokens = result.cache_write_tokens
             run.finished_at = utcnow()
+            usage_svc.from_run(s, run)
             wake_svc.record(s, run)
 
 
@@ -272,13 +288,13 @@ async def _excerpts(s: AsyncSession, ws: str, message_ids: list[int]) -> list[di
     if not message_ids:
         return []
     rows = await s.execute(
-        select(Message.id, Message.thread_id, Message.author_id, Message.body, Thread.title)
+        select(Message.id, Message.thread_id, Message.author_id, Message.body, Message.task_id, Thread.title)
         .join(Thread, Thread.id == Message.thread_id)
         .where(Message.workspace_id == ws, Message.id.in_(message_ids))
         .order_by(Message.id)
     )
     out = []
-    for mid, tid, author, body, title in rows:
+    for mid, tid, author, body, task_id, title in rows:
         text = " ".join(body.split())
         out.append(
             {
@@ -286,6 +302,7 @@ async def _excerpts(s: AsyncSession, ws: str, message_ids: list[int]) -> list[di
                 "thread_id": tid,
                 "thread_title": title,
                 "author": author,
+                "task_id": task_id,
                 "excerpt": text if len(text) <= EXCERPT_CHARS else text[:EXCERPT_CHARS] + "…",
             }
         )

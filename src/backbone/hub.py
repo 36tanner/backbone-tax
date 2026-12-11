@@ -37,6 +37,8 @@ class Hub:
         self._workspaces_at = 0.0
         # Wakes agents when they're mentioned; set by create_app (it needs the MCP server's tools).
         self.dispatcher: Dispatcher | None = None
+        # Last value of each cumulative OpenTelemetry series, to turn it into deltas (delta exports skip this).
+        self.otlp_series: dict[tuple[object, ...], float] = {}
 
     async def start(self) -> None:
         if self.settings.auto_migrate:
