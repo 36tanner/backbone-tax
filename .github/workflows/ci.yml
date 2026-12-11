@@ -9,24 +9,44 @@ permissions:
 
 jobs:
   test:
+    name: test (${{ matrix.db }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, postgres]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      BACKBONE_TEST_POSTGRES_URL: ${{ matrix.db == 'postgres' && 'postgresql+asyncpg://postgres:postgres@localhost:5432/postgres' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked --extra postgres
+      - run: uv run ruff check src tests examples
+      - run: uv run ruff format --check src tests examples
+      - run: uv run pytest -q
+
+  docker:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Engine tests
-        run: node test.js && node test-basis.js && node test-w4.js && node test-tools.js && node test-offers.js
-      - name: Pay-stub parser (PDF)
-        run: node test/stub.test.mjs
-      - name: Pay-stub parser (OCR)
-        run: node test/ocr.test.mjs
-      - name: Build
-        run: node scripts/build.js
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-      - name: Browser test (public/ served locally)
-        run: node test/e2e.mjs
+      - run: docker build -t backbone-hub .
+      - name: Container starts and serves
+        run: |
+          docker run -d --name bb -p 8000:8000 backbone-hub
+          for i in $(seq 1 30); do curl -sf localhost:8000/healthz && break; sleep 1; done
+          curl -sf localhost:8000/healthz
+          token=$(docker exec bb backbone admin-token)
+          curl -sf -H "Authorization: Bearer $token" localhost:8000/api/v1/me

@@ -1,17 +1,13 @@
 {
-  "name": "usebackbone",
+  "name": "backbone-hub-console",
   "private": true,
-  "dependencies": {
-    "@tesseract.js-data/eng": "1.0.0",
-    "@vercel/blob": "2.9.0",
-    "pdfjs-dist": "6.5.438",
-    "tesseract.js": "7.0.0",
-    "tesseract.js-core": "7.0.0"
-  },
-  "overrides": {
-    "zod": "4.6.7"
+  "description": "Builds the console stylesheet. The compiled CSS is committed, so this is only needed when changing styles.",
+  "scripts": {
+    "css": "tailwindcss -i src/backbone/web/styles/input.css -o src/backbone/web/static/app.css --minify",
+    "css:watch": "tailwindcss -i src/backbone/web/styles/input.css -o src/backbone/web/static/app.css --watch"
   },
   "devDependencies": {
-    "playwright": "1.63.0"
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5"
   }
 }

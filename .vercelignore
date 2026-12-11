@@ -1,2 +1,0 @@
-# The hub (hub/) is a separate Python service; it is not part of the Vercel site.
-hub/

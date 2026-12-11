@@ -10,7 +10,7 @@ Backbone is one process with a small database. A $5–10/month VPS (1 vCPU, 1 GB
 2. On the server (Docker installed, ports 80 and 443 open):
 
    ```bash
-   git clone <this repo> && cd <repo>/hub
+   git clone <this repo> backbone && cd backbone
    echo "BACKBONE_DOMAIN=hub.yourdomain.com" > deploy/.env
    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build
    docker compose -f deploy/docker-compose.prod.yml exec backbone backbone admin-token
