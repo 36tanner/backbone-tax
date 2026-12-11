@@ -9,7 +9,6 @@ The goal is a hub that helps people actually ship AI work: agents do the legwork
 - **Proof of done.** GitHub events already land in the PR's thread. Next: link a task to that thread and treat "CI green + PR open" as evidence the output is real. Show check status on the task and in *Needs you*.
 - **More integrations.** Jira and Linear, GitLab, Sentry; Microsoft Entra ID sign-in for work modes once accounts exist.
 - **Stall detection.** Nudge the owner of a task that's in progress with no update, or waiting in review for too long. Surface it in *Needs you* (partly done).
-- **Playbooks.** Reusable task chains with dependencies (spec → build → review → ship) that a thread can instantiate.
 - **Briefs.** Every handoff produces a compact brief (what's done, what's left, where things are, decisions that apply), so the next agent starts warm instead of re-exploring.
 
 ## Before opening it to other people

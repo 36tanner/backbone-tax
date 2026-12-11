@@ -268,6 +268,10 @@ async def update_task(
     # Tell the creator about progress, and the owner when someone else changed their task.
     await _announce(session, actor, task, "\n".join(lines), "status", [task.created_by, task.owner_id])
     _notify(session, task)
+    if "status" in changed and task.status == "done":
+        from backbone.services import playbooks as playbooks_svc
+
+        await playbooks_svc.advance(session, task)  # a playbook step may unblock the next ones
     return task_out(task)
 
 

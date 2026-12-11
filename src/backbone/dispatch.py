@@ -109,7 +109,7 @@ class Dispatcher:
             return
         author = event.data.get("author")
         targets = set(event.data.get("mentions") or ())
-        if author == OWNER_ID and not targets:
+        if author == OWNER_ID and not targets and event.data.get("kind") == "message":
             targets = set(event.notify)
         for agent_id in targets - {author}:
             key = (event.workspace_id, agent_id)

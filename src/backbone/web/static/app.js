@@ -372,7 +372,7 @@ function paintLive() {
 
 // ---- layout ------------------------------------------------------------------------------------------
 
-const NAV = [['needs', 'Needs you'], ['threads', 'Threads'], ['tasks', 'Tasks'], ['crew', 'Crew'], ['context', 'Context'], ['usage', 'Usage']];
+const NAV = [['needs', 'Needs you'], ['threads', 'Threads'], ['tasks', 'Tasks'], ['playbooks', 'Playbooks'], ['crew', 'Crew'], ['context', 'Context'], ['usage', 'Usage']];
 
 function route() {
   const [view, id] = location.hash.replace(/^#\/?/, '').split('/');
@@ -911,7 +911,7 @@ async function tasksView(main, id) {
   const ownerFilter = h('select', { class: 'input w-44', id: 'owner-filter', 'aria-label': 'Owner' });
   const board = h('div', { class: 'grid min-w-[980px] grid-cols-5 gap-4' });
   main.replaceChildren(h('div', { class: 'flex-1 overflow-auto' },
-    h('div', { class: 'px-5 pb-12 md:px-10' }, header('Tasks', { sub: 'Who owns what, and what done looks like.', actions: [ownerFilter, h('button', { class: 'btn btn-primary', onclick: () => newTaskModal() }, 'New task')] }), board)));
+    h('div', { class: 'px-5 pb-12 md:px-10' }, header('Tasks', { sub: 'Who owns what, and what done looks like.', actions: [ownerFilter, h('a', { class: 'btn', href: '#/playbooks' }, 'Run a playbook'), h('button', { class: 'btn btn-primary', onclick: () => newTaskModal() }, 'New task')] }), board)));
   ownerFilter.replaceChildren(h('option', { value: '' }, 'Everyone'), h('option', { value: 'none' }, 'Unassigned'), ...S.agents.filter((a) => a.kind !== 'integration').map((a) => h('option', { value: a.id }, who(a.id))));
   ownerFilter.onchange = () => refresh();
 
@@ -1332,6 +1332,133 @@ function editIntegrationModal(i, onDone) {
   h('div', { class: 'flex justify-end' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save'))));
 }
 
+// ---- Playbooks ----------------------------------------------------------------------------------------
+
+const stepLabel = (title) => title.split(':')[0].replace('{goal}', '').trim() || title;
+const stepChip = (st) => (st === 'waiting' ? h('span', { class: 'chip text-muted' }, 'waiting') : statusChip(st));
+
+function runCard(run, onDone) {
+  const done = run.steps.filter((s) => s.status === 'done').length;
+  return h('div', { class: 'panel p-4 sm:p-5' },
+    h('div', { class: 'flex flex-wrap items-start gap-x-4 gap-y-2' },
+      h('div', { class: 'min-w-[min(100%,260px)] flex-1' },
+        h('div', { class: 'meta' }, `${run.name} · started ${ago(run.created_at)} · ${done} of ${run.steps.length} done`),
+        h('a', { class: 'mt-0.5 block text-[17px] font-semibold hover:underline', href: `#/threads/${run.thread_id}` }, run.goal)),
+      run.status === 'running' ? h('button', { class: 'btn btn-ghost btn-sm', onclick: async () => {
+        if (!confirm(`Cancel “${run.goal}”? Open steps are cancelled; finished work stays.`)) return;
+        if (await attempt(() => api(`/playbook-runs/${run.id}/cancel`, { method: 'POST' }))) onDone();
+      } }, 'Cancel') : statusChip(run.status)),
+    h('ol', { class: 'mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4' }, run.steps.map((st, i) => h('li', { class: `rounded-[6px] border border-line px-3 py-2.5 ${st.status === 'waiting' ? 'opacity-70' : ''}` },
+      h('div', { class: 'flex items-center gap-2' }, h('span', { class: 'meta tabular-nums' }, `${i + 1}`), stepChip(st.status)),
+      st.task_id ? h('a', { class: 'mt-1.5 block truncate text-[14.5px] font-semibold hover:underline', href: `#/tasks/${st.task_id}`, title: st.title }, stepLabel(st.title))
+        : h('div', { class: 'mt-1.5 truncate text-[14.5px] font-semibold', title: st.title }, stepLabel(st.title)),
+      h('div', { class: 'meta mt-1 flex items-center gap-1.5' }, agentFlag(st.agent, 10), who(st.agent))))));
+}
+
+function playbookCard(pb, refresh) {
+  return h('div', { class: 'panel flex flex-col p-4 sm:p-5' },
+    h('div', { class: 'flex items-baseline gap-2' }, h('h3', { class: 'wide text-[16px] font-bold' }, pb.name), pb.builtin ? h('span', { class: 'chip text-muted' }, 'built in') : null),
+    pb.description ? h('p', { class: 'mt-1 text-[14.5px] text-muted' }, pb.description) : null,
+    h('p', { class: 'mt-3 text-[14px]' }, pb.steps.map((st) => stepLabel(st.title)).join(' → ')),
+    h('div', { class: 'meta mt-1' }, pb.roles.length ? `Needs: ${pb.roles.join(', ')}` : 'All steps are yours'),
+    h('div', { class: 'mt-4 flex flex-wrap gap-2 pt-1' },
+      h('button', { class: 'btn btn-primary btn-sm', onclick: () => runPlaybookModal(pb) }, 'Run'),
+      pb.builtin ? h('button', { class: 'btn btn-ghost btn-sm', onclick: () => playbookModal({ ...pb, name: `${pb.name} (mine)` }, null, refresh) }, 'Copy and edit')
+        : [h('button', { class: 'btn btn-ghost btn-sm', onclick: () => playbookModal(pb, pb.id, refresh) }, 'Edit'),
+          h('button', { class: 'btn btn-danger btn-sm', onclick: async () => { if (confirm(`Delete the ${pb.name} playbook? Runs already going carry on.`) && await attempt(() => api(`/playbooks/${pb.id}`, { method: 'DELETE' }))) refresh(); } }, 'Delete')]));
+}
+
+function runPlaybookModal(pb) {
+  const goal = h('input', { class: 'input', required: true, maxlength: 200, placeholder: pb.id === 'fix-bug' ? 'Checkout fails for EU cards' : 'Dark mode for the console', id: 'run-goal' });
+  const notes = h('textarea', { class: 'input', rows: 3, placeholder: 'Optional: links, constraints, what done looks like. Every first step gets this.', id: 'run-notes' });
+  const agents = S.agents.filter((a) => a.kind === 'agent' && a.is_active);
+  const roles = Object.fromEntries(pb.roles.map((r, i) => [r, h('select', { class: 'input', id: `run-role-${r}` }, agents.map((a, j) => h('option', { value: a.id, selected: j === i % Math.max(1, agents.length) }, `${a.name} (@${a.id})`)))]));
+  const close = modal(`Run: ${pb.name}`, h('form', { class: 'space-y-4', onsubmit: async (e) => {
+    e.preventDefault();
+    const body = { goal: goal.value, notes: notes.value, roles: Object.fromEntries(Object.entries(roles).map(([r, el]) => [r, el.value])) };
+    const run = await attempt(() => api(`/playbooks/${pb.id}/run`, { method: 'POST', body }));
+    if (run) { close(); toast('Under way. The first steps are with their agents.'); location.hash = `#/threads/${run.thread_id}`; }
+  } }, field('What it’s for', goal),
+  pb.roles.length && !agents.length ? h('p', { class: 'text-[14.5px] font-semibold' }, 'Add an agent in Crew first: this playbook needs someone for each role.') : null,
+  pb.roles.length ? h('div', { class: 'grid gap-4 sm:grid-cols-2' }, pb.roles.map((r) => field(`Who plays ${r}`, roles[r]))) : null,
+  field('Notes', notes),
+  h('ol', { class: 'space-y-1 rounded-[6px] bg-field px-4 py-3 text-[14px]' }, pb.steps.map((st, i) => h('li', null, h('b', { class: 'font-semibold' }, `${i + 1}. ${stepLabel(st.title)}`), h('span', { class: 'text-muted' }, ` · ${st.role === 'owner' ? 'you' : st.role}${st.after.length ? `, after ${st.after.map((k) => stepLabel(pb.steps.find((x) => x.key === k)?.title || k)).join(' and ')}` : ''}`)))),
+  h('div', { class: 'flex justify-end' }, h('button', { class: 'btn btn-primary', type: 'submit', disabled: pb.roles.length > 0 && !agents.length }, 'Start'))), { wide: true });
+}
+
+// The step editor keeps its own row ids, so "after" survives renaming and reordering; keys are made on save.
+function playbookModal(pb, id, onDone) {
+  let next = 0;
+  const rows = (pb?.steps || [{ title: '', role: '', after: [], required_output: '', description: '' }]).map((st) => ({ ...st, rid: next++ }));
+  const ridOf = Object.fromEntries(rows.filter((r) => r.key).map((r) => [r.key, r.rid]));
+  for (const r of rows) r.after = new Set((r.after || []).map((k) => ridOf[k]).filter((x) => x !== undefined));
+  const name = h('input', { class: 'input', required: true, maxlength: 120, value: pb?.name || '', id: 'pb-name' });
+  const desc = h('input', { class: 'input', maxlength: 2000, value: pb?.description || '', placeholder: 'One line on when to use it', id: 'pb-desc' });
+  const list = h('div', { class: 'space-y-3' });
+  const roleList = h('datalist', { id: 'pb-roles' }, ['owner', 'builder', 'reviewer', 'writer', 'researcher'].map((r) => h('option', { value: r })));
+  function paint() {
+    list.replaceChildren(...rows.map((r, i) => {
+      const input = (key, attrs) => { const el = h('input', { class: 'input', value: r[key] || '', ...attrs }); el.addEventListener('input', () => { r[key] = el.value; if (key === 'title') paintAfter(); }); return el; };
+      const afterBox = h('div', { class: 'flex flex-wrap gap-x-4 gap-y-1' });
+      function paintAfter() {
+        afterBox.replaceChildren(...(i ? rows.slice(0, i).map((e) => {
+          const box = h('input', { type: 'checkbox', checked: r.after.has(e.rid), class: 'size-4 accent-[var(--blue)]' });
+          box.addEventListener('change', () => (box.checked ? r.after.add(e.rid) : r.after.delete(e.rid)));
+          return h('label', { class: 'flex items-center gap-1.5 text-[14px]' }, box, e.title ? stepLabel(e.title) : `Step ${rows.indexOf(e) + 1}`);
+        }) : [h('span', { class: 'meta' }, 'Starts right away')]));
+      }
+      paintAfter();
+      return h('div', { class: 'rounded-[6px] border border-line p-3' },
+        h('div', { class: 'flex items-center justify-between' }, h('span', { class: 'label mb-0' }, `Step ${i + 1}`),
+          rows.length > 1 ? h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { rows.splice(i, 1); for (const o of rows) o.after.delete(r.rid); paint(); } }, 'Remove') : null),
+        h('div', { class: 'mt-2 grid gap-3 sm:grid-cols-[1fr_180px]' },
+          field('Title ({goal} is filled in)', input('title', { required: true, maxlength: 160, placeholder: 'Draft: {goal}' })),
+          field('Who', input('role', { required: true, maxlength: 40, list: 'pb-roles', placeholder: 'writer, or owner' }))),
+        h('div', { class: 'mt-3' }, field('What done looks like', input('required_output', { maxlength: 1000, placeholder: 'Optional: the output this step must hand over' }))),
+        h('div', { class: 'mt-3' }, h('span', { class: 'label' }, 'Waits for'), afterBox));
+    }));
+  }
+  paint();
+  const close = modal(id ? `Edit ${pb.name}` : 'New playbook', h('form', { class: 'space-y-4', onsubmit: async (e) => {
+    e.preventDefault();
+    const used = new Set();
+    const keyOf = {};
+    for (const r of rows) {
+      let k = r.key || slug(r.title.replace('{goal}', '')).slice(0, 40) || 'step';
+      for (let n = 2; used.has(k); n++) k = `${(r.key || slug(r.title)).slice(0, 36)}-${n}`;
+      used.add(k); keyOf[r.rid] = k;
+    }
+    const steps = rows.map((r, i) => ({ key: keyOf[r.rid], title: r.title, role: r.role, required_output: r.required_output || '', description: r.description || '',
+      after: rows.slice(0, i).filter((e) => r.after.has(e.rid)).map((e) => keyOf[e.rid]) }));
+    const saved = await attempt(() => api(id ? `/playbooks/${id}` : '/playbooks', { method: id ? 'PUT' : 'POST', body: { name: name.value, description: desc.value, steps } }));
+    if (saved) { close(); toast('Playbook saved.'); onDone?.(); }
+  } }, field('Name', name), field('Description', desc), roleList,
+  h('p', { class: 'text-[14px] text-muted' }, 'Each step becomes a task for whoever plays its role when you run it. A step starts once every step it waits for is done, with their outputs in its task. “owner” means you.'),
+  list,
+  h('div', { class: 'flex flex-wrap justify-between gap-2' },
+    h('button', { class: 'btn', type: 'button', onclick: () => { rows.push({ title: '', role: '', after: new Set(rows.length ? [rows[rows.length - 1].rid] : []), required_output: '', description: '', rid: next++ }); paint(); } }, 'Add step'),
+    h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save'))), { wide: true });
+}
+
+async function playbooksView(main) {
+  const body = h('div');
+  main.replaceChildren(page(header('Playbooks', { sub: 'Chains of work you run again and again. Say what it’s for and who does each part; each step starts when the ones before it are done, with their output in hand.',
+    actions: [h('button', { class: 'btn btn-primary', onclick: () => playbookModal(null, null, refresh) }, 'New playbook')] }), body));
+  async function refresh() {
+    const [{ playbooks }, { runs }] = await Promise.all([api('/playbooks'), api('/playbook-runs', { query: { limit: 30 } })]);
+    const running = runs.filter((r) => r.status === 'running');
+    const finished = runs.filter((r) => r.status !== 'running').slice(0, 8);
+    body.replaceChildren(...[
+      section('Running', running.length ? `${running.length}` : null, running.length ? h('div', { class: 'mt-4 space-y-3' }, running.map((r) => runCard(r, refresh))) : empty('Nothing running. Pick a playbook below.')),
+      section('Playbooks', null, h('div', { class: 'mt-4 grid gap-3 md:grid-cols-2' }, playbooks.map((pb) => playbookCard(pb, refresh)))),
+      finished.length ? section('Finished', null, finished.map((r) => h('a', { href: `#/threads/${r.thread_id}`, class: 'row flex flex-wrap items-center gap-x-4 gap-y-1 py-3 hover:bg-field' },
+        statusChip(r.status), h('span', { class: 'min-w-0 flex-1 truncate text-[15px] font-semibold' }, r.goal), h('span', { class: 'meta' }, `${r.name} · ${ago(r.finished_at || r.created_at)}`)))) : null,
+    ].filter(Boolean));
+  }
+  await refresh();
+  return { refresh: (events) => { if (!events || events.some((e) => e.type.startsWith('playbook') || e.type.startsWith('task.'))) return refresh(); } };
+}
+
 // ---- Usage --------------------------------------------------------------------------------------------
 
 const usd = (n) => (n >= 100 ? `$${Math.round(n).toLocaleString()}` : n >= 0.1 ? `$${n.toFixed(2)}` : n > 0 ? `$${n.toFixed(n < 0.01 ? 4 : 3)}` : '$0');
@@ -1484,7 +1611,7 @@ async function usageView(main) {
 // ---- Help ---------------------------------------------------------------------------------------------
 
 const HELP = [['start', 'Getting started'], ['apps', 'Connecting apps and agents'], ['work', 'Threads, tasks and handoffs'], ['context', 'Notes and standing orders'],
-  ['wake', 'Wake-ups'], ['usage', 'Usage and budgets'], ['modes', 'Work and personal modes'], ['pause', 'Pausing'], ['integrations', 'Integrations'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
+  ['playbooks', 'Playbooks'], ['wake', 'Wake-ups'], ['usage', 'Usage and budgets'], ['modes', 'Work and personal modes'], ['pause', 'Pausing'], ['integrations', 'Integrations'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
 const helpCache = new Map();
 async function helpText(slug) {
   if (!helpCache.has(slug)) {
@@ -1528,7 +1655,7 @@ async function helpView(main, id) {
 
 // ---- boot --------------------------------------------------------------------------------------------
 
-const VIEWS = { needs: needsView, threads: threadsView, tasks: tasksView, crew: crewView, agents: crewView, context: contextView, usage: usageView, integrations: integrationsView, help: helpView };
+const VIEWS = { needs: needsView, threads: threadsView, tasks: tasksView, playbooks: playbooksView, crew: crewView, agents: crewView, context: contextView, usage: usageView, integrations: integrationsView, help: helpView };
 
 async function render() {
   const main = document.getElementById('main');

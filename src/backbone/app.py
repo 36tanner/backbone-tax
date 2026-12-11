@@ -15,6 +15,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from backbone import __version__
 from backbone.answerer import Answerer
 from backbone.api.answers import router as answers_router
+from backbone.api.playbooks import router as playbooks_router
 from backbone.api.routes import router
 from backbone.api.usage import router as usage_router
 from backbone.auth import AuthMiddleware
@@ -87,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(router)
     app.include_router(usage_router)
     app.include_router(answers_router)
+    app.include_router(playbooks_router)
     app.include_router(integrations_router)
     app.router.routes.append(webhook_route(hub))
     if settings.oauth_enabled:

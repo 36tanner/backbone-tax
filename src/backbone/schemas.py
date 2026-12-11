@@ -179,6 +179,65 @@ class AnswerSettings(BaseModel):
     escalated_7d: int = 0
 
 
+class StepIn(BaseModel):
+    key: str = Field("", max_length=64, description="Short id; made from the title when left empty.")
+    title: str = Field(..., min_length=1, max_length=160, description="{goal} is replaced by the run's goal.")
+    role: str = Field(..., min_length=1, max_length=40, description="Who does it. 'owner' means you.")
+    after: list[str] = Field(default_factory=list, description="Keys of earlier steps that must be done first.")
+    required_output: str = Field("", max_length=1000)
+    description: str = Field("", max_length=4000)
+
+
+class PlaybookIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    description: str = Field("", max_length=2000)
+    steps: list[StepIn] = Field(..., min_length=1, max_length=20)
+
+
+class PlaybookOut(PlaybookIn):
+    id: str
+    builtin: bool = False
+    roles: list[str] = Field(default_factory=list, description="Roles to fill when running it, besides owner.")
+
+
+class PlaybookList(BaseModel):
+    playbooks: list[PlaybookOut]
+
+
+class RunIn(BaseModel):
+    goal: str = Field(..., min_length=1, max_length=200)
+    roles: dict[str, str] = Field(default_factory=dict, description="Role -> agent id.")
+    notes: str = Field("", max_length=4000, description="Context every step gets: links, constraints.")
+    thread_id: int | None = Field(None, description="Run in this thread instead of starting a new one.")
+
+
+class RunStepOut(BaseModel):
+    key: str
+    title: str
+    role: str
+    agent: str
+    after: list[str]
+    task_id: int | None = None
+    status: str = Field(description="waiting (on earlier steps), or the task's status.")
+
+
+class PlaybookRunOut(BaseModel):
+    id: int
+    playbook_id: str
+    name: str
+    goal: str
+    thread_id: int
+    status: Literal["running", "done", "cancelled"]
+    roles: dict[str, str]
+    steps: list[RunStepOut]
+    created_at: datetime
+    finished_at: datetime | None = None
+
+
+class PlaybookRunList(BaseModel):
+    runs: list[PlaybookRunOut]
+
+
 class WakeOut(WakeIn):
     agent: str
     secret: str = Field("", description="webhook: verify X-Backbone-Signature with this.")
