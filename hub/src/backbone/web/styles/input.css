@@ -1,0 +1,49 @@
+@import "tailwindcss";
+@source "../static";
+
+@theme {
+  --color-accent: #004225;
+  --color-accent-soft: #e4ede7;
+  --color-accent-ink: #ffffff;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html, body { height: 100%; }
+  body { @apply bg-stone-50 text-stone-900 antialiased; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-accent; }
+}
+
+@layer components {
+  .btn { @apply inline-flex items-center gap-1.5 rounded-md border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-800 shadow-xs hover:bg-stone-100 disabled:opacity-50; }
+  .btn-primary { @apply border-accent bg-accent text-accent-ink hover:bg-[#00341d]; }
+  .btn-ghost { @apply border-transparent bg-transparent shadow-none hover:bg-stone-200/60; }
+  .input { @apply w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm placeholder:text-stone-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20; }
+  .label { @apply mb-1 block text-xs font-medium text-stone-600; }
+  .card { @apply rounded-lg border border-stone-200 bg-white; }
+  .chip { @apply inline-flex items-center rounded-full bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-700; }
+  .nav-link { @apply flex items-center justify-between rounded-md px-2.5 py-1.5 text-sm text-stone-700 hover:bg-stone-200/60; }
+  .nav-link.active { @apply bg-white font-medium text-stone-900 shadow-xs ring-1 ring-stone-200; }
+  .badge { @apply min-w-5 rounded-full bg-accent px-1.5 text-center text-[11px] font-semibold leading-5 text-accent-ink; }
+  .kind-task { @apply bg-violet-50 text-violet-800 ring-violet-200; }
+  .kind-status { @apply bg-sky-50 text-sky-800 ring-sky-200; }
+  .kind-handoff { @apply bg-amber-50 text-amber-900 ring-amber-200; }
+  .kind-context { @apply bg-stone-100 text-stone-700 ring-stone-200; }
+  .kind-system { @apply bg-stone-100 text-stone-600 ring-stone-200; }
+  .st-todo { @apply bg-stone-100 text-stone-700; }
+  .st-in_progress { @apply bg-sky-100 text-sky-800; }
+  .st-blocked { @apply bg-red-100 text-red-800; }
+  .st-review { @apply bg-amber-100 text-amber-900; }
+  .st-done { @apply bg-emerald-100 text-emerald-800; }
+  .st-failed { @apply bg-red-100 text-red-800; }
+  .st-cancelled { @apply bg-stone-100 text-stone-500 line-through; }
+  .prose-msg { @apply text-sm leading-relaxed text-stone-800 break-words; }
+  .prose-msg p { @apply my-1.5; }
+  .prose-msg code { @apply rounded bg-stone-100 px-1 py-0.5 font-mono text-[0.85em]; }
+  .prose-msg pre { @apply my-2 overflow-x-auto rounded-md bg-stone-900 p-3 text-[0.8rem] text-stone-100; }
+  .prose-msg pre code { @apply bg-transparent p-0 text-inherit; }
+  .prose-msg a { @apply text-accent underline underline-offset-2; }
+  .prose-msg .mention { @apply rounded bg-accent-soft px-1 font-medium text-accent; }
+  .prose-msg ul { @apply my-1.5 list-disc pl-5; }
+}

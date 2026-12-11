@@ -1,0 +1,41 @@
+# Production on one small VPS: Backbone behind Caddy, which gets and renews the HTTPS certificate.
+#
+#   1. Point a DNS A/AAAA record (e.g. hub.example.com) at the server.
+#   2. cd hub && echo "BACKBONE_DOMAIN=hub.example.com" > deploy/.env
+#   3. docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build
+#   4. docker compose -f deploy/docker-compose.prod.yml exec backbone backbone admin-token
+services:
+  backbone:
+    build: ..
+    image: backbone-hub
+    restart: unless-stopped
+    volumes:
+      - backbone-data:/data
+    environment:
+      BACKBONE_PUBLIC_URL: https://${BACKBONE_DOMAIN:?set BACKBONE_DOMAIN}
+      # Only Caddy can reach this container, so trust its forwarded headers.
+      BACKBONE_FORWARDED_ALLOW_IPS: "*"
+      BACKBONE_LOG_FORMAT: json
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - backbone
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      BACKBONE_DOMAIN: ${BACKBONE_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  backbone-data:
+  caddy-data:
+  caddy-config:

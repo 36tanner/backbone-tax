@@ -1,0 +1,91 @@
+"""ASGI application: REST API + MCP endpoint + web console, sharing one Hub."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from mcp.server.transport_security import TransportSecuritySettings
+
+from backbone import __version__
+from backbone.api.routes import router
+from backbone.auth import AuthMiddleware
+from backbone.config import Settings, load_settings
+from backbone.hub import Hub
+from backbone.logging_setup import configure_logging
+from backbone.mcp_server import build_mcp
+from backbone.middleware import AccessLogMiddleware, SecurityHeadersMiddleware
+from backbone.services.errors import HubError
+
+log = logging.getLogger("backbone")
+STATIC_DIR = Path(__file__).parent / "web" / "static"
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or load_settings()
+    hub = Hub(settings)
+    mcp = build_mcp(hub)
+    # MCPServer configures logging on construction; ours goes on top.
+    configure_logging(settings.log_level, settings.log_format)
+
+    mcp_app = mcp.streamable_http_app(
+        streamable_http_path="/mcp",
+        # Stateless: every request stands alone, so a server restart never strands a client's session.
+        stateless_http=True,
+        json_response=True,
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=settings.mcp_allowed_hosts(),
+            allowed_origins=settings.mcp_allowed_origins(),
+        ),
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        await hub.start()
+        if settings.admin_token_generated:
+            log.info("admin token (console sign-in) is in %s", settings.data_dir / "admin_token")
+        log.info("Backbone %s ready: console %s  MCP %s/mcp", __version__, settings.base_url, settings.base_url)
+        async with mcp.session_manager.run():
+            yield
+        await hub.stop()
+
+    app = FastAPI(
+        title="Backbone",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url="/api/v1/openapi.json",
+    )
+    app.state.hub = hub
+    app.state.mcp = mcp
+
+    @app.exception_handler(HubError)
+    async def hub_error(_: Request, exc: HubError) -> JSONResponse:
+        return JSONResponse({"detail": exc.message}, status_code=exc.status_code)
+
+    app.include_router(router)
+    # The MCP route goes straight onto the app (no Mount), so /mcp never redirects to /mcp/.
+    app.router.routes.extend(mcp_app.routes)
+
+    @app.get("/healthz", include_in_schema=False)
+    async def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/", include_in_schema=False)
+    async def console() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    # Added innermost first: AccessLog(SecurityHeaders(Auth(app))).
+    app.add_middleware(AuthMiddleware, hub=hub)
+    app.add_middleware(SecurityHeadersMiddleware, hsts=settings.secure_cookies)
+    app.add_middleware(AccessLogMiddleware)
+    return app
