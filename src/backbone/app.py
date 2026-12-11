@@ -29,7 +29,7 @@ from backbone.integrations import capture_page, webhook_route
 from backbone.integrations import router as integrations_router
 from backbone.logging_setup import configure_logging
 from backbone.mcp_server import build_mcp
-from backbone.middleware import AccessLogMiddleware, SecurityHeadersMiddleware
+from backbone.middleware import AccessLogMiddleware, McpCORSMiddleware, SecurityHeadersMiddleware
 from backbone.oauth import OAuth
 from backbone.oauth import router as oauth_router
 from backbone.services.errors import HubError
@@ -126,6 +126,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(AuthMiddleware, hub=hub)
     app.add_middleware(SecurityHeadersMiddleware, hsts=settings.secure_cookies)
     app.add_middleware(AccessLogMiddleware)
+    if settings.cors_origins:
+        # Outside auth, so browser preflights to /mcp are answered without a token.
+        app.add_middleware(McpCORSMiddleware, origins=settings.cors_origins)
     # Outermost, so everything is compressed for slow phone connections. Event streams pass through as is.
     app.add_middleware(GZipMiddleware, minimum_size=800)
     return app

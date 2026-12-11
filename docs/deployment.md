@@ -20,6 +20,39 @@ Backbone is one process with a small database. A $5–10/month VPS (1 vCPU, 1 GB
 
 Data lives in the `backbone-data` Docker volume (SQLite database plus generated secrets).
 
+## Tunnel (no server, no open ports)
+
+Run Backbone on a machine you already have (a home server, or a laptop that stays on) and let a tunnel give it a public HTTPS address.
+
+**Cloudflare Tunnel, permanent hostname (recommended for a tunnel).** `deploy/docker-compose.tunnel.yml` runs Backbone next to `cloudflared`. Create a tunnel in the Cloudflare dashboard (Zero Trust → Networks → Tunnels), add a public hostname such as `hub.yourdomain.com` pointing at `http://backbone:8000`, then:
+
+```bash
+printf 'BACKBONE_DOMAIN=hub.yourdomain.com\nTUNNEL_TOKEN=<tunnel token>\n' > deploy/.env
+docker compose -f deploy/docker-compose.tunnel.yml --env-file deploy/.env up -d --build
+docker compose -f deploy/docker-compose.tunnel.yml exec backbone backbone admin-token
+```
+
+**Quick tunnel, for trying it out.** No account needed, but the address changes every time `cloudflared` restarts, and connected apps have to be added again each time:
+
+```bash
+cloudflared tunnel --url http://localhost:8000          # prints https://<random>.trycloudflare.com
+BACKBONE_PUBLIC_URL=https://<random>.trycloudflare.com uv run backbone serve
+```
+
+ngrok works the same way (`ngrok http 8000`); a reserved ngrok domain keeps the address stable.
+
+## Settings for a public address
+
+| Variable | What it does |
+|---|---|
+| `BACKBONE_PUBLIC_URL` | The https address people and apps use, e.g. `https://hub.yourdomain.com`. Sets the OAuth issuer, secure cookies, HSTS, and adds the host to the allowed `Host` headers on `/mcp`. Required. |
+| `BACKBONE_ALLOWED_HOSTS` | Extra `Host` values `/mcp` accepts, as a JSON list, e.g. `["backbone.lan","hub-2.yourdomain.com"]`. Only needed for names other than the public URL's host (a LAN name, a second domain). localhost is always allowed. |
+| `BACKBONE_FORWARDED_ALLOW_IPS` | Proxies whose `X-Forwarded-*` headers are trusted. `*` when only the proxy or tunnel can reach the app. |
+| `BACKBONE_CORS_ORIGINS` | Web pages allowed to call `/mcp` from a browser, as a JSON list of exact origins, e.g. `["https://inspector.example.com"]`. Leave empty unless you use a browser-based MCP client: Claude Code, Claude Desktop, claude.ai and ChatGPT don't need it. CORS covers `/mcp` only, never sends cookies, and the same origins are added to `/mcp`'s `Origin` check. |
+| `BACKBONE_HOST` | Bind address. The Docker image already uses `0.0.0.0`; without Docker behind a local tunnel, keep the default `127.0.0.1`. |
+
+Once it's up, connect Claude Code with `claude mcp add --transport http --scope user backbone https://hub.yourdomain.com/mcp --header "Authorization: Bearer <agent token>"`, or leave the header off and sign in with OAuth.
+
 ## Updating
 
 ```bash

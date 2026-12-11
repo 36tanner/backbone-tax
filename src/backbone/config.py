@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     # Proxies whose X-Forwarded-* headers are trusted. Set to your reverse proxy's address, or "*"
     # when the app is only reachable through the proxy (as in deploy/docker-compose.prod.yml).
     forwarded_allow_ips: str = "127.0.0.1"
+    # Web pages allowed to call /mcp from a browser (CORS), e.g. ["https://inspector.example.com"]. Exact
+    # origins only, no wildcard. Empty (the default) means no cross-origin browser access, which is all that
+    # Claude Code, Claude Desktop, claude.ai and ChatGPT need: they call from their own servers or apps.
+    cors_origins: list[str] = Field(default_factory=list)
 
     # The owner's token for the web console and admin API. Generated into data_dir if unset.
     admin_token: str | None = None
@@ -155,6 +159,7 @@ class Settings(BaseSettings):
         if self.public_url:
             parts = urlsplit(self.public_url)
             origins.append(f"{parts.scheme}://{parts.netloc}")
+        origins += [o.rstrip("/") for o in self.cors_origins]
         return origins
 
     def _secret_file(self, name: str, nbytes: int, prefix: str = "") -> str:
