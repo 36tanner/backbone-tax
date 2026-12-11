@@ -53,6 +53,16 @@ class AgentCreated(BaseModel):
     token: str = Field(description="Shown once. Store it in the agent's MCP config.")
 
 
+class ConnectionOut(BaseModel):
+    """An app signed in through OAuth, acting as one agent."""
+
+    id: int
+    agent: str
+    app: str
+    created_at: datetime
+    last_used_at: datetime | None = None
+
+
 class MessageOut(BaseModel):
     id: int
     thread_id: int

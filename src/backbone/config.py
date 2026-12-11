@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     secret_key: str | None = None
     session_days: int = 30
 
+    # OAuth sign-in, so apps like Claude and ChatGPT can connect without a pasted token. Each sign-in
+    # still needs the owner's approval in the console. Access tokens refresh; refresh tokens rotate.
+    oauth_enabled: bool = True
+    oauth_access_hours: int = 24
+    oauth_refresh_days: int = 90
+
     # Upper bound for check_inbox(wait_seconds=...) long-polling.
     max_wait_seconds: int = 60
 
@@ -74,6 +80,25 @@ class Settings(BaseSettings):
         for h in self.allowed_hosts:
             hosts += [h, f"{h}:*"]
         return hosts
+
+    def own_hostnames(self) -> set[str]:
+        """Host names (no port) this server answers to: loopback, the public URL, allowed_hosts."""
+        names = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
+        if self.public_url:
+            names.add((urlsplit(self.public_url).hostname or "").lower())
+        names.update(h.lower().split(":")[0] for h in self.allowed_hosts)
+        return names
+
+    def public_base(self, scheme: str, host: str | None) -> str:
+        """The base URL a caller reached us at, for OAuth metadata. The public URL wins when set;
+        otherwise the request's own host, if it is one of ours, so localhost and 127.0.0.1 both work."""
+        if self.public_url:
+            return self.public_url.rstrip("/")
+        if host:
+            hostname = (urlsplit(f"//{host}").hostname or "").lower()
+            if hostname in self.own_hostnames() and scheme in ("http", "https"):
+                return f"{scheme}://{host}"
+        return self.base_url
 
     def mcp_allowed_origins(self) -> list[str]:
         origins = ["http://127.0.0.1:*", "http://localhost:*"]

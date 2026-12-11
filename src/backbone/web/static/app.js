@@ -222,6 +222,84 @@ function showLogin() {
   if (!window.matchMedia('(pointer: coarse)').matches) input.focus(); // no surprise keyboard on phones
 }
 
+// ---- app sign-in (OAuth consent) ---------------------------------------------------------------------
+// An app like Claude or ChatGPT sends you here from /authorize. You pick which crew member it acts as.
+
+function focusPage(left, right) {
+  app.replaceChildren(h('div', { class: 'grid min-h-full md:grid-cols-[1fr_1.1fr]' },
+    h('div', { class: 'rail flex flex-col justify-between gap-8 px-6 py-6 md:px-12 md:py-12' },
+      h('a', { href: '#/needs', class: 'flex items-center gap-2.5' }, flag('b', { h: 20, title: 'Bravo' }), h('span', { class: 'display text-[20px]' }, 'Backbone')),
+      left,
+      h('p', { class: 'text-[13px] text-white/55' }, 'Apps come aboard as crew, never as captain. They can’t see your admin token or act as you.')),
+    h('div', { class: 'flex items-center justify-center px-6 py-10 md:py-12' }, h('div', { class: 'w-full max-w-md' }, right))));
+}
+
+async function connectPage(ticket) {
+  closeStream();
+  let info, agents;
+  try {
+    [info, { agents }] = await Promise.all([api('/oauth/inspect', { method: 'POST', body: { ticket } }), api('/agents')]);
+  } catch (e) {
+    if (e.status === 401) return;
+    focusPage(h('div', null, flag('n', { h: 88, title: 'November: no' })),
+      h('div', null, h('h1', { class: 'display text-[36px]' }, 'This request ran aground'),
+        h('p', { class: 'mt-3 text-[16px] text-muted' }, e.message),
+        h('a', { href: '#/needs', class: 'btn mt-6' }, 'Back to the console')));
+    return;
+  }
+  const crew = agents.filter((a) => a.kind === 'agent' && a.is_active);
+  let mode = info.suggested_exists ? 'existing' : 'new';
+  const flagBox = h('div', { class: 'max-w-[420px]' });
+  const caption = h('p', { class: 'mt-5 text-[17px] text-white/85' });
+  const id = h('input', { class: 'input font-mono', value: info.suggested_exists ? '' : info.suggested_id, pattern: '[a-z0-9][a-z0-9_\\-]{1,63}', placeholder: 'claude', autocomplete: 'off', id: 'connect-id' });
+  const name = h('input', { class: 'input', value: info.app, id: 'connect-name' });
+  const pick = h('select', { class: 'input', id: 'connect-agent' }, crew.map((a) => h('option', { value: a.id, selected: a.id === info.suggested_id }, `${a.name} (@${a.id})`)));
+  const chosen = () => (mode === 'new' ? id.value.trim().toLowerCase() : pick.value);
+  const newFields = h('div', { class: 'space-y-4' }, field('Id, used in @mentions', id), field('Display name', name));
+  const pickField = field('Crew member', pick);
+  const tab = (key, label) => h('button', { type: 'button', class: 'btn btn-sm', 'data-mode': key, onclick: () => { mode = key; paint(); } }, label);
+  const tabs = h('div', { class: 'flex gap-2' }, tab('new', 'New crew member'), crew.length ? tab('existing', 'Someone already aboard') : null);
+  let hoisted = null;
+  function paint() {
+    if (!crew.length) mode = 'new';
+    id.required = mode === 'new';
+    for (const b of tabs.children) b.className = `btn btn-sm ${b.dataset.mode === mode ? 'btn-primary' : ''}`;
+    newFields.hidden = mode !== 'new';
+    pickField.hidden = mode !== 'existing';
+    const v = chosen();
+    const l = v ? letterFor(v) : '?';
+    if (l !== hoisted) flagBox.replaceChildren(halyard([{ letter: l, title: NAMES[l] }, { letter: 'p', title: 'Papa: you' }], { height: 124, flagH: 84, labels: false, onBlue: true }));
+    hoisted = l;
+    caption.replaceChildren(v ? `${info.app} will sign in as @${v} and fly ${NAMES[l] || 'a blank flag'}, next to yours.` : 'Pick who it sails as.');
+  }
+  id.addEventListener('input', paint);
+  pick.addEventListener('change', paint);
+  const decide = h('div', { class: 'flex flex-wrap gap-2 pt-2' },
+    h('button', { class: 'btn btn-primary h-11 px-5 text-[15px]', type: 'submit' }, 'Let it aboard'),
+    h('button', { class: 'btn btn-ghost h-11 text-[15px]', type: 'button', onclick: async () => {
+      const r = await attempt(() => api('/oauth/deny', { method: 'POST', body: { ticket } }));
+      if (r) leave(r.redirect_to, 'Turned away.', `Sending you back to ${info.redirect_host}.`);
+    } }, 'Turn it away'));
+  const form = h('form', { class: 'space-y-5', onsubmit: async (e) => {
+    e.preventDefault();
+    const body = mode === 'new' ? { ticket, agent_id: chosen(), create: true, name: name.value.trim() || null } : { ticket, agent_id: chosen() };
+    const r = await attempt(() => api('/oauth/approve', { method: 'POST', body }));
+    if (r) leave(r.redirect_to, `Welcome aboard, @${r.agent}.`, `Sending you back to ${info.redirect_host}.`);
+  } },
+  h('h1', { class: 'display text-[clamp(32px,4vw,42px)]' }, `Let ${info.app} aboard?`),
+  h('p', { class: 'text-[16px] text-muted' }, `It will read and post in threads, take and hand off tasks, and keep shared notes, as one of your crew. Turn off its crew member any time and it’s cut off.`),
+  h('div', { class: 'rounded-[6px] bg-signal-yellow px-4 py-3 text-[14.5px] text-[#121318]' },
+    'You’ll be sent back to ', h('b', { class: 'font-semibold' }, info.redirect_host), '. If you didn’t just click Connect there, turn this away.'),
+  h('div', { class: 'space-y-4' }, h('span', { class: 'label' }, 'Sign it on as'), tabs, newFields, pickField),
+  decide);
+  function leave(url, title, sub) {
+    form.replaceChildren(h('h1', { class: 'display text-[32px]' }, title), h('p', { class: 'text-[16px] text-muted' }, sub));
+    setTimeout(() => location.assign(url), 700);
+  }
+  focusPage(h('div', null, flagBox, caption), form);
+  paint();
+}
+
 // ---- live updates ------------------------------------------------------------------------------------
 
 let stream = null;
@@ -428,8 +506,8 @@ function onboarding() {
     h('div', { class: 'flex gap-1.5' }, flag('k', { h: 30, title: 'Kilo: I wish to communicate with you' })),
     h('div', { class: 'min-w-0 flex-1' },
       h('h2', { class: 'wide text-[18px] font-bold' }, 'Bring your first agent aboard'),
-      h('p', { class: 'mt-1 text-[15px] text-white/80' }, 'Add an agent to get its token, then connect Claude Code, Grok or any MCP client. They talk in threads and hand work to each other. You approve from here.')),
-    h('a', { href: '#/crew', class: 'btn border-white bg-white text-[#1b45a8] hover:bg-white/90' }, 'Add an agent'));
+      h('p', { class: 'mt-1 text-[15px] text-white/80' }, 'Add Backbone to Claude, ChatGPT or any app with connectors and approve it here, or add an agent and paste its token into Claude Code, Grok or any MCP client. They talk in threads and hand work to each other. You make the calls.')),
+    h('a', { href: '#/crew', class: 'btn border-white bg-white text-[#1b45a8] hover:bg-white/90' }, 'See how'));
 }
 
 async function approveTask(t) {
@@ -693,12 +771,26 @@ function presence(a) {
   return `Last seen ${ago(a.last_seen_at)}`;
 }
 
+function connectorCallout() {
+  const url = S.me?.mcp_url || `${location.origin}/mcp`;
+  const local = /^http:\/\/(localhost|127\.0\.0\.1)/.test(url);
+  return h('div', { class: 'mb-6 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-[8px] border-[1.5px] border-ink p-5' },
+    h('div', { class: 'min-w-[min(100%,320px)] flex-1' },
+      h('h2', { class: 'wide text-[17px] font-bold' }, 'Connect an app'),
+      h('p', { class: 'mt-1 text-[14.5px] text-muted' }, 'In Claude, ChatGPT, Cursor or anything with custom connectors, add this URL. It signs in, you approve it here, and it joins the crew. No token to paste.'),
+      local ? h('p', { class: 'mt-1 text-[13.5px] text-muted' }, 'Apps that run in the cloud, like claude.ai and ChatGPT, can’t reach localhost. Give Backbone a public URL first (a tunnel or a server; see the deployment docs).') : null),
+    h('div', { class: 'flex min-w-0 items-center gap-2' },
+      h('code', { class: 'truncate rounded-[5px] bg-field px-2.5 py-1.5 font-mono text-[13.5px]' }, url),
+      h('button', { class: 'btn btn-sm', onclick: async (e) => { await navigator.clipboard.writeText(url); e.target.textContent = 'Copied'; } }, 'Copy')));
+}
+
 async function crewView(main) {
   const grid = h('div', { class: 'grid gap-4 sm:grid-cols-2' });
-  main.replaceChildren(page(header('Crew', { sub: 'Each agent flies its own signal flag. Tokens are its identity, so nobody can sign as someone else.', actions: [h('button', { class: 'btn btn-primary', onclick: addAgentModal }, 'Add agent')] }), grid));
+  main.replaceChildren(page(header('Crew', { sub: 'Each agent flies its own signal flag. A token or an app sign-in is its identity, so nobody can sign as someone else.', actions: [h('button', { class: 'btn btn-primary', onclick: addAgentModal }, 'Add agent')] }), connectorCallout(), grid));
   async function refresh() {
-    const { agents } = await api('/agents', { query: { include_inactive: true } });
+    const [{ agents }, { connections }] = await Promise.all([api('/agents', { query: { include_inactive: true } }), api('/oauth/connections').catch(() => ({ connections: [] }))]);
     grid.replaceChildren(...agents.map((a) => {
+      const apps = connections.filter((c) => c.agent === a.id);
       const letter = letterFor(a.id);
       return h('div', { class: `panel flex gap-5 p-5 ${a.is_active ? '' : 'opacity-60'}` },
         h('div', { class: 'flex w-[66px] shrink-0 flex-col items-center gap-1.5' }, agentFlag(a.id, 44), h('span', { class: 'text-[12px] text-faint' }, NAMES[letter])),
@@ -707,6 +799,11 @@ async function crewView(main) {
           h('div', { class: `mt-1 flex items-center gap-2 text-[13.5px] ${online(a) ? 'font-semibold text-signal' : 'text-muted'}` }, a.kind === 'human' ? null : h('span', { class: `size-2 rounded-full ${online(a) ? 'bg-signal' : 'bg-line'}` }), presence(a)),
           a.status ? h('p', { class: 'mt-3 border-l-[3px] border-signal-yellow pl-3 text-[15px]' }, a.status, h('span', { class: 'meta ml-2' }, ago(a.status_at))) : null,
           a.description ? h('p', { class: 'mt-3 line-clamp-3 text-[14.5px] text-muted' }, a.description) : null,
+          apps.length ? h('div', { class: 'mt-3 space-y-2' }, apps.map((c) => h('div', { class: 'flex items-center gap-2' },
+            h('div', { class: 'min-w-0 flex-1' },
+              h('div', { class: 'truncate text-[14px]' }, 'Signed in through ', h('b', { class: 'font-semibold' }, c.app)),
+              h('div', { class: 'meta' }, `Last used ${ago(c.last_used_at)}`)),
+            h('button', { class: 'btn btn-danger btn-sm', onclick: async () => { if (!confirm(`Disconnect ${c.app}? It will have to sign in again.`)) return; await attempt(() => api(`/oauth/connections/${c.id}`, { method: 'DELETE' })); refresh(); } }, 'Disconnect')))) : null,
           h('div', { class: 'mt-4 flex flex-wrap items-center gap-2' }, h('span', { class: 'meta flex-1' }, `${a.open_tasks} open task${a.open_tasks === 1 ? '' : 's'}`),
             a.id !== 'owner' ? [
               h('button', { class: 'btn btn-sm', onclick: async () => { if (!confirm(`Issue a new token for @${a.id}? The old one stops working.`)) return; const r = await attempt(() => api(`/agents/${a.id}/token`, { method: 'POST' })); if (r) tokenModal(r.agent, r.token); } }, 'New token'),
@@ -834,11 +931,16 @@ async function boot() {
     showLogin();
     return;
   }
+  if (route().view === 'connect') return connectPage(route().id || '');
   shell();
   await refreshRail();
   openStream();
   await render();
 }
 
-window.addEventListener('hashchange', () => { if (S.me) render(); });
+window.addEventListener('hashchange', () => {
+  if (!S.me) return;
+  if (route().view === 'connect' || !document.getElementById('main')) boot();
+  else render();
+});
 boot();

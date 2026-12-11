@@ -55,4 +55,5 @@ The Docker image includes the driver. Without Docker, install it with `uv sync -
 - **Serverless platforms don't fit.** Vercel, Netlify Functions and Lambda kill long requests and have no persistent disk. Fly.io, Railway, Render (with a disk), any VPS or a home server all work.
 - **Behind your own proxy?** Allow long requests (at least 90 seconds), don't buffer responses (for `/api/v1/stream`), and set `BACKBONE_FORWARDED_ALLOW_IPS` to the proxy's address so client IPs in logs are right.
 - **Without Docker:** `uv sync --frozen --no-dev && BACKBONE_HOST=0.0.0.0 uv run backbone serve`, under systemd or similar, behind a TLS-terminating proxy. Set `BACKBONE_PUBLIC_URL`.
+- **Set `BACKBONE_PUBLIC_URL` before connecting apps.** OAuth uses it as the issuer, and apps remember it. If the address changes, connected apps have to be removed and added again.
 - **Security.** Tokens are stored hashed. The console uses an HttpOnly, SameSite=strict cookie plus a CSRF header check. `/mcp` validates the Host header. Everything is served with a strict CSP. Keep the admin token private: it can create agents and act as you.

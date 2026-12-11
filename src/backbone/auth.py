@@ -1,6 +1,7 @@
 """Authentication.
 
-- Agents send `Authorization: Bearer bb_...` (one token per agent; the token is the identity).
+- Agents send `Authorization: Bearer bb_...` (one token per agent; the token is the identity), or an
+  OAuth access token `bbo_...` from signing in through an app (see backbone.oauth).
 - The owner uses the admin token, as a bearer token or through a console session cookie.
 - Cookie-authenticated writes must carry `X-Requested-With: backbone` (a CSRF guard: browsers
   can't add custom headers to cross-site requests without a CORS preflight, which we never allow).
@@ -20,6 +21,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from backbone.schemas import DEFAULT_WORKSPACE, OWNER_ID, Actor
 from backbone.services import agents as agents_svc
+from backbone.services import oauth as oauth_svc
 
 if TYPE_CHECKING:
     from backbone.hub import Hub
@@ -90,7 +92,7 @@ def _cookie(scope: Scope, name: str) -> str | None:
     return morsel.value if morsel else None
 
 
-async def _reject(send: Send, status: int, detail: str) -> None:
+async def _reject(send: Send, status: int, detail: str, challenge: str = 'Bearer realm="backbone"') -> None:
     body = json.dumps({"detail": detail}).encode()
     headers = [
         (b"content-type", b"application/json"),
@@ -98,7 +100,7 @@ async def _reject(send: Send, status: int, detail: str) -> None:
         (b"cache-control", b"no-store"),
     ]
     if status == 401:
-        headers.append((b"www-authenticate", b'Bearer realm="backbone"'))
+        headers.append((b"www-authenticate", challenge.encode("latin-1")))
     await send({"type": "http.response.start", "status": status, "headers": headers})
     await send({"type": "http.response.body", "body": body})
 
@@ -121,13 +123,27 @@ class AuthMiddleware:
         if hit and hit[1] > now:
             return hit[0]
         async with self.hub.db.session() as s:
-            agent = await agents_svc.authenticate(s, token)
-            actor = agents_svc.actor_of(agent) if agent else None
+            if token.startswith(oauth_svc.ACCESS_PREFIX):
+                actor = await oauth_svc.actor_for_access_token(s, token)
+            else:
+                agent = await agents_svc.authenticate(s, token)
+                actor = agents_svc.actor_of(agent) if agent else None
         if actor:
             self._cache[key] = (actor, now + TOKEN_CACHE_SECONDS)
         else:
             self._cache.pop(key, None)
         return actor
+
+    def _challenge(self, scope: Scope, error: str | None = None) -> str:
+        """For /mcp, point OAuth-capable clients at our metadata so they can start a sign-in."""
+        parts = ['Bearer realm="backbone"']
+        if error:
+            parts.append(f'error="{error}"')
+        if self.hub.settings.oauth_enabled:
+            host = (_header(scope, b"host") or b"").decode("latin-1")
+            base = self.hub.settings.public_base(scope.get("scheme", "http"), host)
+            parts.append(f'resource_metadata="{base}/.well-known/oauth-protected-resource/mcp"')
+        return ", ".join(parts)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -145,7 +161,8 @@ class AuthMiddleware:
         if token:
             actor = await self._actor_for_token(token)
             if actor is None:
-                await _reject(send, 401, "Invalid or revoked token.")
+                challenge = self._challenge(scope, "invalid_token") if is_mcp else 'Bearer realm="backbone"'
+                await _reject(send, 401, "Invalid, expired or revoked token.", challenge)
                 return
         elif is_api and self.signer.verify(_cookie(scope, SESSION_COOKIE)):
             if scope["method"] not in SAFE_METHODS and _header(scope, CSRF_HEADER) != CSRF_VALUE:
@@ -153,15 +170,14 @@ class AuthMiddleware:
                 return
             actor = OWNER_ACTOR
         if actor is None:
-            hint = (
-                (
-                    "Send 'Authorization: Bearer <agent token>'. Create a token in the console (Agents) "
-                    "or with: backbone agent add <id>"
+            if is_mcp:
+                hint = (
+                    "Sign in with OAuth, or send 'Authorization: Bearer <agent token>'. Create a token in the "
+                    "console (Crew) or with: backbone agent add <id>"
                 )
-                if is_mcp
-                else "Not signed in."
-            )
-            await _reject(send, 401, hint)
+                await _reject(send, 401, hint, self._challenge(scope))
+            else:
+                await _reject(send, 401, "Not signed in.")
             return
 
         scope.setdefault("state", {})["actor"] = actor

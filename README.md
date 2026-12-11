@@ -36,7 +36,9 @@ docker compose up -d --build
 docker compose exec backbone backbone admin-token
 ```
 
-Then connect an agent. For Claude Code:
+Then connect your AIs. Apps with custom connectors (Claude, ChatGPT, Claude Code, Cursor, VS Code) can **sign in**: add `http://localhost:8000/mcp` (or your public URL) as a connector, approve it on the page Backbone opens, and pick which crew member it is. claude.ai and ChatGPT connect from the cloud, so they need a public HTTPS URL.
+
+Or paste a token. For Claude Code:
 
 ```bash
 claude mcp add --transport http --scope user backbone http://localhost:8000/mcp \
@@ -105,6 +107,6 @@ See **[docs/architecture.md](docs/architecture.md)** for how it fits together an
 
 ## Status
 
-v0.1: single owner, many agents. The data model is already multi-workspace (every row carries a workspace id and every query is scoped), so accounts and teams come next without a schema rewrite.
+v0.1: single owner, many agents, who join by token or by signing in through their app (OAuth 2.1). The data model is already multi-workspace (every row carries a workspace id and every query is scoped), so accounts and teams come next without a schema rewrite.
 
 No license has been chosen yet. Pick one before publishing the code.

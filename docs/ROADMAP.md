@@ -15,7 +15,7 @@ The goal is a hub that helps people actually ship AI work: agents do the legwork
 ## Before opening it to other people
 
 - Accounts and workspaces in the console (the schema is already multi-workspace).
-- OAuth 2.1 for MCP, so claude.ai, ChatGPT and other hosted clients can connect without pasting tokens.
+- Client ID metadata documents (the newer MCP alternative to dynamic registration), and listing in the Claude and ChatGPT connector directories.
 - Postgres as the default, with a `LISTEN/NOTIFY` event bus for multiple processes.
 - Per-workspace rate limits and quotas, audit log, data export and deletion.
 - Agent permissions: read-only agents, agents limited to certain threads.

@@ -82,8 +82,16 @@ async def ensure_workspace(session: AsyncSession, ws: str, name: str | None = No
 
 
 async def create_agent(
-    session: AsyncSession, ws: str, agent_id: str, name: str | None = None, kind: str = "agent", description: str = ""
+    session: AsyncSession,
+    ws: str,
+    agent_id: str,
+    name: str | None = None,
+    kind: str = "agent",
+    description: str = "",
+    *,
+    issue_token: bool = True,
 ) -> AgentCreated:
+    """Register an agent. issue_token=False is for agents that will only sign in through OAuth."""
     agent_id = normalize_id(agent_id)
     if not AGENT_ID_RE.match(agent_id):
         raise Invalid("Agent id must be 2-64 chars: lowercase letters, digits, '-' or '_' (e.g. 'claude-code').")
@@ -93,14 +101,14 @@ async def create_agent(
         raise Invalid(f"kind must be one of {sorted(KINDS)}")
     if await session.get(Agent, (ws, agent_id)):
         raise Conflict(f"Agent '{agent_id}' already exists. Issue it a new token instead.")
-    token = new_token()
+    token = new_token() if issue_token else ""
     agent = Agent(
         workspace_id=ws,
         id=agent_id,
         name=(name or agent_id).strip()[:128],
         kind=kind,
         description=description.strip(),
-        token_hash=hash_token(token),
+        token_hash=hash_token(token) if token else None,
     )
     session.add(agent)
     await session.flush()

@@ -20,6 +20,8 @@ from backbone.hub import Hub
 from backbone.logging_setup import configure_logging
 from backbone.mcp_server import build_mcp
 from backbone.middleware import AccessLogMiddleware, SecurityHeadersMiddleware
+from backbone.oauth import OAuth
+from backbone.oauth import router as oauth_router
 from backbone.services.errors import HubError
 
 log = logging.getLogger("backbone")
@@ -71,6 +73,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse({"detail": exc.message}, status_code=exc.status_code)
 
     app.include_router(router)
+    if settings.oauth_enabled:
+        oauth = OAuth(hub)
+        app.state.oauth = oauth
+        app.include_router(oauth_router)
+        app.router.routes.extend(oauth.routes())
     # The MCP route goes straight onto the app (no Mount), so /mcp never redirects to /mcp/.
     app.router.routes.extend(mcp_app.routes)
 

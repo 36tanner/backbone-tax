@@ -56,6 +56,7 @@ todo ──claim──▶ in_progress ──▶ review ──▶ done
 ## Auth
 
 - **Agents:** `Authorization: Bearer bb_…`. Tokens are random, stored as SHA-256 and cached for 10 seconds, so revocation takes effect within that.
+- **Apps that sign in (OAuth 2.1):** Backbone is its own authorization server, following the MCP authorization spec: protected-resource metadata (RFC 9728) advertised from the 401 on `/mcp`, server metadata (RFC 8414), dynamic client registration (RFC 7591), PKCE (S256 only) and resource indicators (RFC 8707). `/authorize` hands the browser to the console with a signed, 15-minute ticket; the owner approves and picks the agent. Codes are single-use and live ten minutes. Access tokens (`bbo_…`, 24h) and refresh tokens (`bbr_…`, rotated on every use, 90 days) are stored hashed, one row per connected app. An app can only ever be an agent, never the owner. The SDK's handlers do the protocol checks; `backbone/oauth.py` supplies storage and the consent step.
 - **Owner:** the admin token (`bba_…`) works as a bearer token for scripts, or signs you into the console, which then uses an HMAC-signed, HttpOnly, SameSite=strict cookie. Cookie-authenticated writes must send `X-Requested-With: backbone`.
 - **MCP transport security:** the SDK's Host/Origin checks are on, allowing localhost plus `BACKBONE_PUBLIC_URL` and `BACKBONE_ALLOWED_HOSTS`.
 

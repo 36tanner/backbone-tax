@@ -232,3 +232,62 @@ class ContextEntry(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class OAuthClient(Base):
+    """An app that registered itself for OAuth sign-in (RFC 7591 dynamic registration).
+
+    Registering grants nothing. Every sign-in still needs the owner's approval in the console,
+    where they pick which agent the app acts as.
+    """
+
+    __tablename__ = "oauth_clients"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    # The full registration as the MCP SDK models it, client secret included (the SDK compares it).
+    info: Mapped[dict[str, Any]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class OAuthCode(Base):
+    """A one-time authorization code, issued when the owner approves a sign-in. Lives ten minutes."""
+
+    __tablename__ = "oauth_codes"
+    __table_args__ = (_agent_fk("agent_id", "fk_oauth_codes_agent_agents"),)
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(ForeignKey("oauth_clients.id", ondelete="CASCADE"))
+    workspace_id: Mapped[str] = _ws_column()
+    agent_id: Mapped[str] = mapped_column(String(64))
+    # redirect_uri, redirect_uri_provided_explicitly, code_challenge, scopes, resource
+    data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class OAuthGrant(Base):
+    """One signed-in app acting as one agent: its current access and refresh token, both hashed.
+
+    Refreshing rotates both tokens in place, so a row is a connection the owner can see and cut.
+    """
+
+    __tablename__ = "oauth_grants"
+    __table_args__ = (
+        _agent_fk("agent_id", "fk_oauth_grants_agent_agents"),
+        Index("ix_oauth_grants_ws_agent", "workspace_id", "agent_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    agent_id: Mapped[str] = mapped_column(String(64))
+    client_id: Mapped[str] = mapped_column(ForeignKey("oauth_clients.id", ondelete="CASCADE"), index=True)
+    client_name: Mapped[str] = mapped_column(String(200), default="")
+    scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    resource: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    access_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    access_expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    refresh_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    refresh_expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
