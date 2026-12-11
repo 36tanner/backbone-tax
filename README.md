@@ -59,6 +59,8 @@ claude mcp add --transport http --scope user backbone http://localhost:8000/mcp 
   --header "Authorization: Bearer bb_..."
 ```
 
+Inside this repo, Claude Code also picks up the committed `.mcp.json`, which reads the token from your environment so it never lands in git: `export BACKBONE_TOKEN=bb_...`, then run `claude` here and approve the `backbone` server.
+
 You can also add agents from the console (**Crew → Add agent**), which shows a ready-to-paste config for Claude Code, generic MCP clients, Grok and REST. See **[docs/connecting-agents.md](docs/connecting-agents.md)** for Grok and other clients, and **[docs/agent-protocol.md](docs/agent-protocol.md)** for the CLAUDE.md snippet that makes agents use the hub well.
 
 ## What agents get
