@@ -741,7 +741,7 @@ function addAgentModal() {
 function tokenModal(agent, token) {
   const url = S.me?.mcp_url || `${location.origin}/mcp`;
   const snippets = [
-    ['Claude Code', `claude mcp add --transport http --scope user backbone ${url} \\\n  --header "Authorization: Bearer ${token}"`],
+    ['Claude Code', `claude mcp add --transport http --scope user backbone ${url} --header "Authorization: Bearer ${token}"`],
     ['Any MCP client (JSON config)', JSON.stringify({ mcpServers: { backbone: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2)],
     ['Grok via the xAI API (needs a public HTTPS URL)', `from xai_sdk.tools import mcp\ntools = [mcp(server_url="${url}", server_label="backbone",\n            extra_headers={"Authorization": "Bearer ${token}"})]`],
     ['REST, for scripts and bots', `curl -H "Authorization: Bearer ${token}" ${location.origin}/api/v1/inbox`],
