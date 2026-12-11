@@ -138,6 +138,47 @@ class RunList(BaseModel):
     runs: list[RunOut]
 
 
+class OrderRef(BaseModel):
+    key: str
+    id: int | None = Field(None, description="The context entry, if it still exists.")
+    title: str = ""
+
+
+class AnswerOut(BaseModel):
+    """A question for the owner that was checked against the standing orders."""
+
+    id: int
+    thread_id: int
+    thread_title: str = ""
+    question_id: int
+    question: str = Field("", description="The question, cut to a preview.")
+    answer_id: int | None = None
+    answer: str = ""
+    asker: str
+    status: Literal["checking", "answered", "kept", "undone", "escalated", "failed"]
+    orders: list[OrderRef] = []
+    reason: str = ""
+    created_at: datetime
+    decided_at: datetime | None = None
+
+
+class AnswerList(BaseModel):
+    answers: list[AnswerOut]
+
+
+class AnswerSettingsIn(BaseModel):
+    enabled: bool
+
+
+class AnswerSettings(BaseModel):
+    enabled: bool
+    available: bool = Field(description="An Anthropic key is set on the server.")
+    model: str
+    orders: int = Field(description="Standing orders this mode can read, bridged ones included.")
+    answered_7d: int = 0
+    escalated_7d: int = 0
+
+
 class WakeOut(WakeIn):
     agent: str
     secret: str = Field("", description="webhook: verify X-Backbone-Signature with this.")

@@ -69,6 +69,13 @@ class Settings(BaseSettings):
     openai_base_url: str = "https://api.openai.com/v1"
     xai_api_key: str | None = None
 
+    # Auto-answers: when an agent asks the owner something a standing order already settles, reply from the
+    # order (with an undo). Each mode turns it on in the console; it needs the Anthropic key above.
+    auto_answer_model: str = "claude-opus-5-5"
+    auto_answer_effort: Literal["low", "medium", "high"] = "low"
+    # Checks per mode per hour, at most. Past this, questions simply wait for the owner.
+    auto_answer_hourly_limit: int = 30
+
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     log_format: Literal["text", "json"] = "text"
 

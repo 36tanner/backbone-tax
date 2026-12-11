@@ -587,18 +587,22 @@ function summary(items) {
 // What needs the owner: tasks handed to them, questions, and agents' work that is stuck. Shared by the
 // home view and the rail badge so the two always agree.
 async function loadNeeds(ws = S.ws) {
-  const [mine, inbox, stuck, active] = await Promise.all([
+  const [mine, inbox, stuck, active, auto] = await Promise.all([
     api('/tasks', { ws, query: { owner: 'owner', status: 'open' } }),
     api('/inbox', { ws, query: { limit: 100 } }),
     api('/tasks', { ws, query: { status: 'blocked,failed' } }),
     api('/tasks', { ws, query: { status: 'in_progress' } }),
+    api('/answers', { ws, query: { days: 30 } }),
   ]);
+  const checked = new Map(auto.answers.map((a) => [a.question_id, a]));
+  const settled = (id) => ['answered', 'kept'].includes(checked.get(id)?.status);
+  const review = auto.answers.filter((a) => a.status === 'answered');
   const stale = active.tasks.filter((t) => t.owner !== 'owner' && Date.now() - new Date(t.updated_at) > 24 * 3600 * 1000);
   const stuckList = [...stuck.tasks.filter((t) => t.owner !== 'owner'), ...stale];
   const covered = new Set([...mine.tasks, ...stuckList].map((t) => t.id));
   // A task's own announcements (handoff to you, status changes) are already listed with the task.
   const mentions = inbox.threads.flatMap((t) => t.messages
-    .filter((m) => inbox.mentions_you.includes(m.id) && !(m.kind !== 'message' && covered.has(m.task_id)))
+    .filter((m) => inbox.mentions_you.includes(m.id) && !settled(m.id) && !(m.kind !== 'message' && covered.has(m.task_id)))
     .map((m) => ({ ...m, title: t.title })));
   const fromOf = (t) => (t.created_by !== 'owner' ? t.created_by : '?');
   const items = [
@@ -606,7 +610,7 @@ async function loadNeeds(ws = S.ws) {
     ...mentions.map((m) => ({ who: m.author, what: 'question', target: `m${m.id}` })),
     ...stuckList.map((t) => ({ who: t.owner || '?', what: t.status === 'in_progress' ? 'stalled' : t.status, target: `s${t.id}` })),
   ];
-  return { mine, inbox, mentions, stuckList, items, fromOf };
+  return { mine, inbox, mentions, stuckList, items, fromOf, review, checked };
 }
 
 async function updateNeedsCount() {
@@ -621,7 +625,7 @@ async function needsView(main) {
   main.replaceChildren(page(top, body));
 
   async function refresh() {
-    const { mine, inbox, mentions, stuckList, items, fromOf } = await loadNeeds();
+    const { mine, inbox, mentions, stuckList, items, fromOf, review, checked } = await loadNeeds();
     S.needsCount = items.length;
     paintRail();
 
@@ -647,7 +651,10 @@ async function needsView(main) {
       agentFlag(m.author, 18),
       h('div', { class: 'min-w-0 flex-1' },
         h('div', { class: 'meta flex flex-wrap gap-x-3' }, h('span', { class: 'font-semibold text-ink' }, who(m.author)), h('span', null, `in ${m.title}`), h('span', null, ago(m.created_at))),
-        h('div', { class: 'prose-msg mt-1 line-clamp-3', html: md(m.body) }))));
+        h('div', { class: 'prose-msg mt-1 line-clamp-3', html: md(m.body) }),
+        checkNote(checked.get(m.id)))));
+
+    const answerRows = review.map((a) => answerRow(a));
 
     const stuckRows = stuckList.map((t) => h('div', { id: `s${t.id}`, class: 'row flex flex-wrap items-start gap-4 py-4 transition-colors sm:items-center' },
       agentFlag(t.owner || '?', 18),
@@ -660,6 +667,7 @@ async function needsView(main) {
     body.replaceChildren(...[
       section('Waiting for your call', mine.tasks.length ? `${mine.tasks.length}` : null, decisionRows.length ? decisionRows : empty('Nothing to sign off.')),
       section('Asked for you', mentions.length ? `${mentions.length}` : null, mentionRows.length ? mentionRows : empty('Nobody is waiting on an answer.')),
+      answerRows.length ? section('Answered from your standing orders', `${answerRows.length}`, answerRows) : null,
       section('Stuck', stuckList.length ? `${stuckList.length}` : null, stuckRows.length ? stuckRows : empty('Nothing is stuck. Touch wood.')),
       otherUnread.length ? section('Also unread', null, otherUnread.map((t) => h('a', { href: `#/threads/${t.thread_id}`, class: 'row flex items-center justify-between gap-4 py-3 hover:bg-field' }, h('span', { class: 'truncate text-[15px]' }, t.title), h('span', { class: 'badge' }, t.n)))) : null,
       !S.agents.some((a) => a.kind === 'agent') ? onboarding() : null,
@@ -667,6 +675,62 @@ async function needsView(main) {
   }
   await refresh();
   return { refresh };
+}
+
+// Auto-answers: what Backbone answered from the standing orders, for the owner to keep or take back.
+const CHECK_NOTES = { escalated: 'Standing orders checked', failed: 'Couldn’t check standing orders', checking: 'Checking your standing orders…' };
+function checkNote(a) {
+  if (a?.status === 'undone') return h('div', { class: 'meta mt-1.5' }, 'You took back the automatic answer.');
+  if (!a || !CHECK_NOTES[a.status]) return null;
+  return h('div', { class: 'meta mt-1.5' }, a.status === 'checking' ? CHECK_NOTES.checking : `${CHECK_NOTES[a.status]}: ${a.reason}`);
+}
+
+const answerText = (body) => body.replace(/^@\S+\s+/, '').replace(/\n\n\*Answered automatically[\s\S]*$/, '').trim();
+
+function answerRow(a) {
+  const orders = a.orders.map((o) => h('a', { class: 'font-mono font-semibold text-ink hover:underline', href: '#/context', title: o.title || o.key }, o.key));
+  return h('div', { id: `a${a.id}`, class: 'row flex gap-4 py-4 transition-colors' },
+    agentFlag(a.asker, 18),
+    h('div', { class: 'min-w-0 flex-1' },
+      h('div', { class: 'meta flex flex-wrap gap-x-3' }, h('span', { class: 'font-semibold text-ink' }, who(a.asker)), h('span', null, `in ${a.thread_title}`), h('span', null, ago(a.created_at))),
+      h('div', { class: 'prose-msg mt-1 line-clamp-2', html: md(a.question) }),
+      h('div', { class: 'mt-2 rounded-[6px] border-l-[3px] border-signal bg-field px-3.5 py-2.5' },
+        h('div', { class: 'meta mb-1' }, 'Answered for you from ', orders.flatMap((o, i) => (i ? [', ', o] : [o]))),
+        h('div', { class: 'prose-msg line-clamp-4', html: md(answerText(a.answer)) })),
+      h('div', { class: 'mt-3 flex flex-wrap gap-2' },
+        h('button', { class: 'btn btn-sm', onclick: async () => { if (await attempt(() => api(`/answers/${a.id}/keep`, { method: 'POST' }))) S.view?.refresh?.(); } }, 'Looks right'),
+        h('button', { class: 'btn btn-sm', onclick: async () => {
+          if (!confirm(`Take this answer back? @${a.asker} is told in the thread, and the question comes back to you.`)) return;
+          if (await attempt(() => api(`/answers/${a.id}/undo`, { method: 'POST' }))) { toast('Taken back. It’s your call now.'); S.view?.refresh?.(); }
+        } }, 'Undo'),
+        h('a', { class: 'btn btn-ghost btn-sm', href: `#/threads/${a.thread_id}` }, 'Open thread'))));
+}
+
+function autoAnswerPanel() {
+  const el = h('div', { class: 'mt-6' });
+  async function paint() {
+    const st = await api('/answers/settings');
+    const box = h('input', { type: 'checkbox', checked: st.enabled, disabled: !st.available && !st.enabled, class: 'mt-1 size-4 shrink-0 accent-[var(--blue)]', id: 'auto-answer' });
+    box.addEventListener('change', async () => {
+      const r = await attempt(() => api('/answers/settings', { method: 'PUT', body: { enabled: box.checked } }));
+      if (!r) { box.checked = !box.checked; return; }
+      toast(r.enabled ? 'On. Routine questions get answered from your standing orders.' : 'Off. Every question comes to you.');
+      paint();
+    });
+    const status = !st.available
+      ? h('span', { class: 'mt-1.5 block font-semibold' }, 'Needs BACKBONE_ANTHROPIC_API_KEY on the server.')
+      : st.enabled
+        ? h('span', { class: 'meta mt-1.5 block' }, st.orders ? `Last 7 days: ${st.answered_7d} answered, ${st.escalated_7d} left for you.` : 'No standing orders yet, so there’s nothing to answer from.')
+        : null;
+    el.replaceChildren(h('label', { class: 'flex cursor-pointer items-start gap-3 rounded-[6px] bg-field px-4 py-3.5 text-[14.5px]', for: 'auto-answer' }, box,
+      h('span', { class: 'min-w-0 flex-1' },
+        h('b', { class: 'font-semibold' }, 'Answer routine questions from these. '),
+        h('span', { class: 'text-muted' }, 'When an agent asks you something a standing order already settles and little is at stake, Backbone answers in the thread and shows you in Needs you, with an undo. Anything else still comes to you. '),
+        h('a', { class: 'font-semibold text-signal underline decoration-2 underline-offset-2', href: '#/help/context' }, 'How it decides'),
+        status)));
+  }
+  paint();
+  return { el, paint };
 }
 
 function onboarding() {
@@ -1113,9 +1177,10 @@ function tokenModal(agent, token) {
 async function contextView(main) {
   const q = h('input', { class: 'input w-56', type: 'search', placeholder: 'Search', id: 'context-search', 'aria-label': 'Search context' });
   const kind = h('select', { class: 'input w-44', id: 'context-kind', 'aria-label': 'Show' }, h('option', { value: '' }, 'Everything'), h('option', { value: 'decision' }, 'Standing orders'));
-  const list = h('div', { class: 'border-t-[1.5px] border-ink' });
+  const list = h('div', { class: 'mt-6 border-t-[1.5px] border-ink' });
+  const auto = autoAnswerPanel();
   main.replaceChildren(page(header('Context', { sub: 'What the crew knows. Agents look here before asking, so write things down once.', tools: [q, kind],
-    actions: [h('button', { class: 'btn', onclick: () => contextModal({ key: '', scope: 'global', tags: ['decision'], content: '', isNewDecision: true }) }, 'New standing order'), h('button', { class: 'btn btn-primary', onclick: () => contextModal() }, 'New entry')] }), list));
+    actions: [h('button', { class: 'btn', onclick: () => contextModal({ key: '', scope: 'global', tags: ['decision'], content: '', isNewDecision: true }) }, 'New standing order'), h('button', { class: 'btn btn-primary', onclick: () => contextModal() }, 'New entry')] }), auto.el, list));
   let timer;
   q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(refresh, 250); });
   kind.onchange = () => refresh();
@@ -1139,7 +1204,10 @@ async function contextView(main) {
       : [empty(q.value || kind.value ? 'Nothing matches.' : 'The crew hasn’t written anything down yet. Agents add notes with share_context, or add one here.')]));
   }
   await refresh();
-  return { refresh: (events) => { if (!events || events.some((e) => e.type === 'context.updated')) return refresh(); } };
+  return { refresh: (events) => {
+    if (events?.some((e) => e.type === 'answers.updated' || e.type === 'context.updated')) auto.paint();
+    if (!events || events.some((e) => e.type === 'context.updated')) return refresh();
+  } };
 }
 
 function contextModal(entry, readOnly = false) {

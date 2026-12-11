@@ -16,6 +16,7 @@ from backbone.services import workspaces as workspaces_svc
 from backbone.services.events import EventBus
 
 if TYPE_CHECKING:
+    from backbone.answerer import Answerer
     from backbone.dispatch import Dispatcher
 
 log = logging.getLogger(__name__)
@@ -37,6 +38,7 @@ class Hub:
         self._workspaces_at = 0.0
         # Wakes agents when they're mentioned; set by create_app (it needs the MCP server's tools).
         self.dispatcher: Dispatcher | None = None
+        self.answerer: Answerer | None = None
         # Last value of each cumulative OpenTelemetry series, to turn it into deltas (delta exports skip this).
         self.otlp_series: dict[tuple[object, ...], float] = {}
 

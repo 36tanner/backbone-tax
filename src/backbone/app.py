@@ -13,6 +13,8 @@ from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
 
 from backbone import __version__
+from backbone.answerer import Answerer
+from backbone.api.answers import router as answers_router
 from backbone.api.routes import router
 from backbone.api.usage import router as usage_router
 from backbone.auth import AuthMiddleware
@@ -37,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     hub = Hub(settings)
     mcp = build_mcp(hub)
     dispatcher = hub.dispatcher = Dispatcher(hub, mcp)
+    answerer = hub.answerer = Answerer(hub)
     # MCPServer configures logging on construction; ours goes on top.
     configure_logging(settings.log_level, settings.log_format)
 
@@ -56,11 +59,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await hub.start()
         await dispatcher.start()
+        await answerer.start()
         if settings.admin_token_generated:
             log.info("admin token (console sign-in) is in %s", settings.data_dir / "admin_token")
         log.info("Backbone %s ready: console %s  MCP %s/mcp", __version__, settings.base_url, settings.base_url)
         async with mcp.session_manager.run():
             yield
+        await answerer.stop()
         await dispatcher.stop()
         await hub.stop()
 
@@ -81,6 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(router)
     app.include_router(usage_router)
+    app.include_router(answers_router)
     app.include_router(integrations_router)
     app.router.routes.append(webhook_route(hub))
     if settings.oauth_enabled:

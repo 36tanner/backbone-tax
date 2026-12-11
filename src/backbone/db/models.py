@@ -25,6 +25,7 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -89,6 +90,8 @@ class Workspace(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     # Wake-ups stop once the mode's estimated spend over the last 24 hours reaches this. None: no budget.
     daily_budget_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Answer agents' routine questions from the owner's standing orders, with an undo. Off by default.
+    auto_answer: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class WorkspaceLink(Base):
@@ -398,7 +401,7 @@ class UsageRecord(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     workspace_id: Mapped[str] = _ws_column()
     agent_id: Mapped[str] = mapped_column(String(64))
-    source: Mapped[str] = mapped_column(String(16))  # run | report | otel
+    source: Mapped[str] = mapped_column(String(16))  # run | report | otel | auto
     model: Mapped[str] = mapped_column(String(64), default="")
     run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -424,3 +427,30 @@ class ModelPrice(Base):
     cache_read: Mapped[float] = mapped_column(Float)
     cache_write: Mapped[float] = mapped_column(Float)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class AutoAnswer(Base):
+    """A question for the owner that Backbone checked against the standing orders, and what it did.
+
+    answered: replied from the orders (the owner hasn't looked yet) | kept: the owner said it was right |
+    undone: the owner took it back | escalated: left for the owner, with the reason | checking | failed
+    """
+
+    __tablename__ = "auto_answers"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "question_id", name="uq_auto_answers_question"),
+        Index("ix_auto_answers_ws_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = _ws_column()
+    thread_id: Mapped[int] = mapped_column(ForeignKey("threads.id", ondelete="CASCADE"))
+    question_id: Mapped[int] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"))
+    answer_id: Mapped[int | None] = mapped_column(ForeignKey("messages.id", ondelete="SET NULL"), nullable=True)
+    asker_id: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="checking")
+    order_keys: Mapped[list[str]] = mapped_column(JSON, default=list)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

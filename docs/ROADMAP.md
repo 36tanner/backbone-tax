@@ -5,7 +5,7 @@ The goal is a hub that helps people actually ship AI work: agents do the legwork
 ## Next: ship more, spend less
 
 - **Per-task budgets.** The ledger already ties spend to tasks. Next: a budget on a task that warns the owner in *Needs you* before it runs away, and spend shown on the task itself.
-- **Learned defaults.** Standing decisions exist today as `decision/*` context. Next: suggest a decision when you answer the same kind of question twice, apply standing decisions to low-stakes asks automatically (with an undo), and escalate only what's new or high-stakes.
+- **Learned defaults.** Standing orders already answer low-stakes questions automatically, with an undo. Next: suggest a new standing order when you answer the same kind of question twice, and learn from undos which orders are too loose.
 - **Proof of done.** GitHub events already land in the PR's thread. Next: link a task to that thread and treat "CI green + PR open" as evidence the output is real. Show check status on the task and in *Needs you*.
 - **More integrations.** Jira and Linear, GitLab, Sentry; Microsoft Entra ID sign-in for work modes once accounts exist.
 - **Stall detection.** Nudge the owner of a task that's in progress with no update, or waiting in review for too long. Surface it in *Needs you* (partly done).
