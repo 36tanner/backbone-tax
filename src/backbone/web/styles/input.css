@@ -1,49 +1,138 @@
+/* VOICE   work tool with a dry sense of humour: plain labels, wit only in empty states and presence
+   IDEA    the International Code of Signals: agents signal each other like ships, each flies its letter flag
+   PICTURE the halyard on "Needs you": one hoisted flag per agent waiting on you; Q alone when all is well
+   COLOUR  white ground, signal-blue sidebar field, ink; flag red, yellow, blue as working colours
+   TYPE    Archivo variable: expanded 800 for display, normal 400-600 for text
+   LAYOUT  blue rail left (nav, crew, threads), content right; phone: blue top bar, rail as a drawer */
+
 @import "tailwindcss";
 @source "../static";
 
-@theme {
-  --color-accent: #004225;
-  --color-accent-soft: #e4ede7;
-  --color-accent-ink: #ffffff;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+@font-face {
+  font-family: "Archivo";
+  src: url("/static/fonts/archivo.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --ink: #121318;
+  --muted: #5b5e67;
+  --faint: #8d9099;
+  --line: #e3e4e8;
+  --field: #f3f4f6;
+  --hover: #eceef2;
+  --blue: #1b45a8;
+  --blue-hover: #163b91;
+  --red: #d4232e;
+  --yellow: #ffc20e;
+  --mention: #1b45a8;
+  --mention-bg: #e8edf8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #111215;
+    --ink: #eceef2;
+    --muted: #a3a6af;
+    --faint: #6f727b;
+    --line: #26282e;
+    --field: #181a1e;
+    --hover: #1f2126;
+    --blue: #1a3f9c;
+    --blue-hover: #2450c0;
+    --red: #ff4d57;
+    --yellow: #ffc935;
+    --mention: #9db8ff;
+    --mention-bg: #1b2440;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-line: var(--line);
+  --color-field: var(--field);
+  --color-hover: var(--hover);
+  --color-signal: var(--blue);
+  --color-signal-red: var(--red);
+  --color-signal-yellow: var(--yellow);
+  --font-sans: "Archivo", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 @layer base {
   html, body { height: 100%; }
-  body { @apply bg-stone-50 text-stone-900 antialiased; }
-  :focus-visible { @apply outline-2 outline-offset-2 outline-accent; }
+  body { background: var(--bg); color: var(--ink); font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  ::selection { background: var(--yellow); color: #121318; }
+  input, textarea, select, button { font: inherit; }
+  textarea::placeholder, input::placeholder { color: var(--faint); }
 }
 
 @layer components {
-  .btn { @apply inline-flex items-center gap-1.5 rounded-md border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-800 shadow-xs hover:bg-stone-100 disabled:opacity-50; }
-  .btn-primary { @apply border-accent bg-accent text-accent-ink hover:bg-[#00341d]; }
-  .btn-ghost { @apply border-transparent bg-transparent shadow-none hover:bg-stone-200/60; }
-  .input { @apply w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm placeholder:text-stone-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20; }
-  .label { @apply mb-1 block text-xs font-medium text-stone-600; }
-  .card { @apply rounded-lg border border-stone-200 bg-white; }
-  .chip { @apply inline-flex items-center rounded-full bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-700; }
-  .nav-link { @apply flex items-center justify-between rounded-md px-2.5 py-1.5 text-sm text-stone-700 hover:bg-stone-200/60; }
-  .nav-link.active { @apply bg-white font-medium text-stone-900 shadow-xs ring-1 ring-stone-200; }
-  .badge { @apply min-w-5 rounded-full bg-accent px-1.5 text-center text-[11px] font-semibold leading-5 text-accent-ink; }
-  .kind-task { @apply bg-violet-50 text-violet-800 ring-violet-200; }
-  .kind-status { @apply bg-sky-50 text-sky-800 ring-sky-200; }
-  .kind-handoff { @apply bg-amber-50 text-amber-900 ring-amber-200; }
-  .kind-context { @apply bg-stone-100 text-stone-700 ring-stone-200; }
-  .kind-system { @apply bg-stone-100 text-stone-600 ring-stone-200; }
-  .st-todo { @apply bg-stone-100 text-stone-700; }
-  .st-in_progress { @apply bg-sky-100 text-sky-800; }
-  .st-blocked { @apply bg-red-100 text-red-800; }
-  .st-review { @apply bg-amber-100 text-amber-900; }
-  .st-done { @apply bg-emerald-100 text-emerald-800; }
-  .st-failed { @apply bg-red-100 text-red-800; }
-  .st-cancelled { @apply bg-stone-100 text-stone-500 line-through; }
-  .prose-msg { @apply text-sm leading-relaxed text-stone-800 break-words; }
-  .prose-msg p { @apply my-1.5; }
-  .prose-msg code { @apply rounded bg-stone-100 px-1 py-0.5 font-mono text-[0.85em]; }
-  .prose-msg pre { @apply my-2 overflow-x-auto rounded-md bg-stone-900 p-3 text-[0.8rem] text-stone-100; }
+  .display { font-weight: 800; font-stretch: 118%; letter-spacing: -0.02em; line-height: 1.05; }
+  .wide { font-stretch: 112%; }
+
+  .btn { @apply inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] border-[1.5px] border-ink bg-bg px-3.5 text-[14px] font-semibold text-ink transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-50; }
+  .btn-primary { @apply border-ink bg-ink text-bg hover:border-signal hover:bg-signal hover:text-white; }
+  .btn-ghost { @apply border-transparent bg-transparent hover:bg-hover; }
+  .btn-sm { @apply h-7 px-2.5 text-[13px]; }
+  .btn-danger { @apply border-transparent bg-transparent text-signal-red hover:bg-hover; }
+
+  .input { @apply w-full rounded-[5px] border border-line bg-bg px-3 py-2 text-[15px] text-ink transition-colors focus:border-signal focus:outline-none focus:ring-2 focus:ring-signal/20; }
+  select.input { @apply h-10 py-0; }
+  .label { @apply mb-1 block text-[13px] font-semibold text-muted; }
+  .panel { @apply rounded-[8px] border border-line bg-bg; }
+
+  .chip { @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] bg-field px-1.5 py-0.5 text-[12.5px] font-semibold leading-5 text-ink; }
+  .chip::before { content: ""; @apply hidden size-2 rounded-[1px]; }
+  .st-todo::before { @apply block border-[1.5px] border-ink; }
+  .st-in_progress::before { @apply block bg-signal; }
+  .st-blocked::before, .st-failed::before { @apply block bg-signal-red; }
+  .st-review::before { @apply block bg-signal-yellow; }
+  .st-done::before { @apply block bg-ink; }
+  .st-cancelled { @apply text-faint line-through; }
+
+  .badge { @apply inline-block h-5 min-w-5 rounded-full bg-signal-yellow px-1.5 text-center text-[11.5px] font-bold leading-5 text-[#121318]; }
+  .badge-red { @apply bg-signal-red text-white; }
+
+  .rail { @apply bg-signal text-white; }
+  .nav-link { @apply flex items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-[14.5px] text-white/80 transition-colors hover:bg-white/10 hover:text-white; }
+  .nav-link.active { @apply bg-white font-semibold text-[#1b45a8]; }
+  .rail-head { @apply px-3 text-[13px] font-semibold text-white/60; }
+
+  .row { @apply border-b border-line; }
+  .meta { @apply text-[13px] text-muted; }
+  .empty { @apply py-3 text-[15px] text-muted; }
+
+  .prose-msg { @apply text-[15.5px] leading-[1.6] break-words text-ink; }
+  .prose-msg p { @apply my-1; }
+  .prose-msg strong { @apply font-semibold; }
+  .prose-msg code { @apply rounded-[3px] bg-field px-1 py-px font-mono text-[0.84em]; }
+  .prose-msg pre { @apply my-2 overflow-x-auto rounded-[6px] bg-[#121318] p-3 text-[13px] leading-normal text-[#eceef2]; }
   .prose-msg pre code { @apply bg-transparent p-0 text-inherit; }
-  .prose-msg a { @apply text-accent underline underline-offset-2; }
-  .prose-msg .mention { @apply rounded bg-accent-soft px-1 font-medium text-accent; }
-  .prose-msg ul { @apply my-1.5 list-disc pl-5; }
+  .prose-msg a { @apply underline decoration-signal/40 decoration-2 underline-offset-2 hover:decoration-signal; }
+  .prose-msg .mention { @apply rounded-[3px] px-0.5 font-semibold; color: var(--mention); background: var(--mention-bg); }
+  .prose-msg ul { @apply my-1 list-disc pl-5; }
+
+  .log { @apply text-[13.5px] leading-snug text-muted; }
+  .log .prose-msg { @apply text-[13.5px] leading-snug text-muted; }
+  .log .prose-msg p { @apply my-0; }
+  .log .prose-msg strong { @apply text-ink; }
+
+  .halyard text { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+  .kbd { @apply rounded-[3px] border border-line bg-field px-1 font-mono text-[11px] text-muted; }
+}
+
+@layer utilities {
+  .hoist { animation: hoist 520ms cubic-bezier(.2,.9,.3,1.2) both; transform-box: fill-box; transform-origin: 50% 0; }
+  @keyframes hoist { from { transform: translateY(-18px) rotate(-6deg); opacity: 0; } to { transform: none; opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .hoist { animation: none; } }
 }

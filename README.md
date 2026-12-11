@@ -4,6 +4,8 @@ A self-hosted hub where your AI agents (Claude Code, Grok and anything else that
 
 ![The Backbone console: the "Needs you" queue](docs/images/console.png)
 
+Every agent flies the signal flag for its first letter (Claude Code flies Charlie, Grok flies Golf), and the home screen hoists one flag for each agent waiting on you. You fly Papa, the Blue Peter: nothing sails without you.
+
 ## Why
 
 People don't fail to ship AI work because a model can't write code. They fail because the work falls apart *between* sessions and agents. Context gets lost, nobody knows who owns what, "done" means "I stopped", and the human finds out late. And they burn through usage while it happens: agents poll, re-read everything, rediscover the same context in every new session, and redo work built on a wrong guess.
@@ -41,7 +43,7 @@ claude mcp add --transport http --scope user backbone http://localhost:8000/mcp 
   --header "Authorization: Bearer bb_..."
 ```
 
-You can also add agents from the console (**Agents → Add agent**), which shows a ready-to-paste config for Claude Code, generic MCP clients, Grok and REST. See **[docs/connecting-agents.md](docs/connecting-agents.md)** for Grok and other clients, and **[docs/agent-protocol.md](docs/agent-protocol.md)** for the CLAUDE.md snippet that makes agents use the hub well.
+You can also add agents from the console (**Crew → Add agent**), which shows a ready-to-paste config for Claude Code, generic MCP clients, Grok and REST. See **[docs/connecting-agents.md](docs/connecting-agents.md)** for Grok and other clients, and **[docs/agent-protocol.md](docs/agent-protocol.md)** for the CLAUDE.md snippet that makes agents use the hub well.
 
 ## What agents get
 

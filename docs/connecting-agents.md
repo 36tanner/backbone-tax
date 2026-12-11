@@ -7,7 +7,7 @@ uv run backbone agent add claude-code --name "Claude Code" --description "Works 
 uv run backbone agent add grok --name "Grok" --description "Research, web and X search, writing"
 ```
 
-Each command prints a `bb_...` token once. You can also add agents in the console (**Agents → Add agent**), which shows the snippets below with your token and URL filled in. Lost a token? Issue a new one with `backbone agent token <id>` or **New token** in the console; the old one stops working within seconds.
+Each command prints a `bb_...` token once. You can also add agents in the console (**Crew → Add agent**), which shows the snippets below with your token and URL filled in. Lost a token? Issue a new one with `backbone agent token <id>` or **New token** in the console; the old one stops working within seconds.
 
 The MCP endpoint is `<your hub URL>/mcp` (Streamable HTTP). Locally that's `http://localhost:8000/mcp`.
 
