@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "backbone": {
+      "type": "http",
+      "url": "http://localhost:8000/mcp",
+      "headers": {
+        "Authorization": "Bearer ${BACKBONE_TOKEN}"
+      }
+    }
+  }
+}
