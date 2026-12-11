@@ -7,7 +7,7 @@ The goal is a hub that helps people actually ship AI work: agents do the legwork
 - **Per-task budgets.** The ledger already ties spend to tasks. Next: a budget on a task that warns the owner in *Needs you* before it runs away, and spend shown on the task itself.
 - **Learned defaults.** Standing orders already answer low-stakes questions automatically, with an undo. Next: suggest a new standing order when you answer the same kind of question twice, and learn from undos which orders are too loose.
 - **Proof of done.** GitHub events already land in the PR's thread. Next: link a task to that thread and treat "CI green + PR open" as evidence the output is real. Show check status on the task and in *Needs you*.
-- **More integrations.** Jira and Linear, GitLab, Sentry; Microsoft Entra ID sign-in for work modes.
+- **More integrations.** Jira and Linear, GitLab, Sentry; Microsoft Entra ID sign-in for work modes. Slack, Teams, Outlook and phone capture are done; next for them: a registered Teams app (inline replies and Approve buttons) for tenants that allow one, and Slack's App Home as a mini *Needs you*.
 - **Stall detection.** Nudge the owner of a task that's in progress with no update, or waiting in review for too long. Surface it in *Needs you* (partly done).
 - **Briefs.** Every handoff produces a compact brief (what's done, what's left, where things are, decisions that apply), so the next agent starts warm instead of re-exploring.
 

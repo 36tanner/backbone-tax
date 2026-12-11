@@ -18,6 +18,7 @@ from backbone.services.events import EventBus
 
 if TYPE_CHECKING:
     from backbone.answerer import Answerer
+    from backbone.chat.relay import Relay
     from backbone.dispatch import Dispatcher
 
 log = logging.getLogger(__name__)
@@ -41,6 +42,8 @@ class Hub:
         self.sign_in_per_email = Limiter(10, 900)
         self.sign_up_per_ip = Limiter(5, 3600)
         self.capture_limit = Limiter(60, 3600)  # ideas per phone key per hour
+        self.chat_link_limit = Limiter(10, 3600)  # tries at a Slack/Teams link code, per connection
+        self.slack_names: dict[str, str] = {}  # Slack user id -> display name
         # Every mode and the account that owns it (None: the server owner), oldest first, and which are
         # paused (or belong to a disabled account); refreshed whenever either changes.
         self.workspace_owner: dict[str, str | None] = {DEFAULT_WORKSPACE: None}
@@ -49,6 +52,9 @@ class Hub:
         # Wakes agents when they're mentioned; set by create_app (it needs the MCP server's tools).
         self.dispatcher: Dispatcher | None = None
         self.answerer: Answerer | None = None
+        from backbone.chat.relay import Relay  # it imports services that import this module
+
+        self.relay: Relay = Relay(self)  # Slack, Teams and Outlook out
         # Last value of each cumulative OpenTelemetry series, to turn it into deltas (delta exports skip this).
         self.otlp_series: dict[tuple[object, ...], float] = {}
 

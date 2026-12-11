@@ -16,6 +16,7 @@ from backbone import __version__
 from backbone.answerer import Answerer
 from backbone.api.accounts import router as accounts_router
 from backbone.api.answers import router as answers_router
+from backbone.api.chat import router as chat_router
 from backbone.api.playbooks import router as playbooks_router
 from backbone.api.routes import router
 from backbone.api.usage import router as usage_router
@@ -62,11 +63,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await hub.start()
         await dispatcher.start()
         await answerer.start()
+        await hub.relay.start()
         if settings.admin_token_generated:
             log.info("admin token (console sign-in) is in %s", settings.data_dir / "admin_token")
         log.info("Backbone %s ready: console %s  MCP %s/mcp", __version__, settings.base_url, settings.base_url)
         async with mcp.session_manager.run():
             yield
+        await hub.relay.stop()
         await answerer.stop()
         await dispatcher.stop()
         await hub.stop()
@@ -92,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(answers_router)
     app.include_router(playbooks_router)
     app.include_router(integrations_router)
+    app.include_router(chat_router)
     app.router.routes.append(webhook_route(hub))
     app.router.routes.append(capture_page())
     if settings.oauth_enabled:

@@ -547,3 +547,24 @@ class PlaybookStep(Base):
     task_id: Mapped[int | None] = mapped_column(
         ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, unique=True, index=True
     )
+
+
+class OutboxItem(Base):
+    """An agent's message on its way to Slack or Teams, held for the owner to send, edit or discard
+    (when that connection asks for approval), with what happened to it."""
+
+    __tablename__ = "outbox"
+    __table_args__ = (Index("ix_outbox_ws_status", "workspace_id", "status"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = _ws_column()
+    integration_id: Mapped[str] = mapped_column(ForeignKey("integrations.id", ondelete="CASCADE"), index=True)
+    thread_id: Mapped[int] = mapped_column(ForeignKey("threads.id", ondelete="CASCADE"))
+    message_id: Mapped[int] = mapped_column(Integer)
+    author_id: Mapped[str] = mapped_column(String(64))
+    target: Mapped[str] = mapped_column(String(200))  # the integration thread subject it goes to
+    text: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | sent | discarded | failed
+    detail: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

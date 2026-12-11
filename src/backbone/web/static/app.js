@@ -410,7 +410,7 @@ async function flush() {
   if (!events.length) return;
   await refreshRail();
   S.view?.refresh?.(events);
-  if (route().view !== 'needs' && events.some((e) => e.type.startsWith('task.') || e.type === 'message.created')) attempt(updateNeedsCount);
+  if (route().view !== 'needs' && events.some((e) => e.type.startsWith('task.') || e.type === 'message.created' || e.type === 'outbox.updated')) attempt(updateNeedsCount);
 }
 function paintLive() {
   const dot = document.getElementById('live');
@@ -616,7 +616,7 @@ function kicker() {
   return `${d.toLocaleDateString(undefined, { weekday: 'long' })} ${part}`;
 }
 
-const PHRASE = { review: 'wants a review', task: 'handed you a task', question: 'asked you something', blocked: 'is blocked', failed: 'failed a task', stalled: 'has gone quiet' };
+const PHRASE = { review: 'wants a review', task: 'handed you a task', question: 'asked you something', blocked: 'is blocked', failed: 'failed a task', stalled: 'has gone quiet', 'to send': 'wants to post outside' };
 function summary(items) {
   if (!items.length) return 'All well aboard. The crew has it from here.';
   const byWho = new Map();
@@ -636,13 +636,15 @@ function summary(items) {
 // What needs the owner: tasks handed to them, questions, and agents' work that is stuck. Shared by the
 // home view and the rail badge so the two always agree.
 async function loadNeeds(ws = S.ws) {
-  const [mine, inbox, stuck, active, auto] = await Promise.all([
+  const [mine, inbox, stuck, active, auto, outbox] = await Promise.all([
     api('/tasks', { ws, query: { owner: 'owner', status: 'open' } }),
     api('/inbox', { ws, query: { limit: 100 } }),
     api('/tasks', { ws, query: { status: 'blocked,failed' } }),
     api('/tasks', { ws, query: { status: 'in_progress' } }),
     api('/answers', { ws, query: { days: 30 } }),
+    api('/outbox', { ws }).catch(() => ({ items: [] })),
   ]);
+  const held = outbox.items;
   const checked = new Map(auto.answers.map((a) => [a.question_id, a]));
   const settled = (id) => ['answered', 'kept'].includes(checked.get(id)?.status);
   const review = auto.answers.filter((a) => a.status === 'answered');
@@ -658,8 +660,9 @@ async function loadNeeds(ws = S.ws) {
     ...mine.tasks.map((t) => ({ who: fromOf(t), what: t.status === 'review' ? 'review' : 'task', target: `t${t.id}` })),
     ...mentions.map((m) => ({ who: m.author, what: 'question', target: `m${m.id}` })),
     ...stuckList.map((t) => ({ who: t.owner || '?', what: t.status === 'in_progress' ? 'stalled' : t.status, target: `s${t.id}` })),
+    ...held.map((o) => ({ who: o.author, what: 'to send', target: `o${o.id}` })),
   ];
-  return { mine, inbox, mentions, stuckList, items, fromOf, review, checked };
+  return { mine, inbox, mentions, stuckList, items, fromOf, review, checked, held };
 }
 
 async function updateNeedsCount() {
@@ -674,7 +677,7 @@ async function needsView(main) {
   main.replaceChildren(page(top, body));
 
   async function refresh() {
-    const { mine, inbox, mentions, stuckList, items, fromOf, review, checked } = await loadNeeds();
+    const { mine, inbox, mentions, stuckList, items, fromOf, review, checked, held } = await loadNeeds();
     S.needsCount = items.length;
     paintRail();
 
@@ -682,7 +685,7 @@ async function needsView(main) {
       ? items.map((it) => ({ letter: letterFor(it.who), top: it.who === '?' ? 'unassigned' : it.who, bottom: it.what, title: `${who(it.who)}: ${it.what}`, onClick: () => flash(it.target) }))
       : [{ letter: 'q', top: 'Quebec', bottom: '“My vessel is healthy”', title: 'Quebec: my vessel is healthy' }];
     top.replaceChildren(
-      header(`${NUMBERS[items.length] || `${items.length} things`} ${items.length === 1 ? 'needs' : 'need'} you`, { kicker: kicker(), sub: summary(items),
+      header(`${NUMBERS[items.length] || `${items.length} things`} ${items.length <= 1 ? 'needs' : 'need'} you`, { kicker: kicker(), sub: summary(items),
         actions: [h('button', { class: 'btn', onclick: () => newTaskModal() }, 'New task'), h('button', { class: 'btn btn-primary', onclick: newThreadModal }, 'New thread')] }),
       halyard(flags));
 
@@ -704,6 +707,7 @@ async function needsView(main) {
         checkNote(checked.get(m.id)))));
 
     const answerRows = review.map((a) => answerRow(a));
+    const heldRows = held.map((o) => outboxRow(o, refresh));
 
     const stuckRows = stuckList.map((t) => h('div', { id: `s${t.id}`, class: 'row flex flex-wrap items-start gap-4 py-4 transition-colors sm:items-center' },
       agentFlag(t.owner || '?', 18),
@@ -716,6 +720,7 @@ async function needsView(main) {
     body.replaceChildren(...[
       section('Waiting for your call', mine.tasks.length ? `${mine.tasks.length}` : null, decisionRows.length ? decisionRows : empty('Nothing to sign off.')),
       section('Asked for you', mentions.length ? `${mentions.length}` : null, mentionRows.length ? mentionRows : empty('Nobody is waiting on an answer.')),
+      heldRows.length ? section('Waiting to send', `${heldRows.length}`, heldRows) : null,
       answerRows.length ? section('Answered from your standing orders', `${answerRows.length}`, answerRows) : null,
       section('Stuck', stuckList.length ? `${stuckList.length}` : null, stuckRows.length ? stuckRows : empty('Nothing is stuck. Touch wood.')),
       otherUnread.length ? section('Also unread', null, otherUnread.map((t) => h('a', { href: `#/threads/${t.thread_id}`, class: 'row flex items-center justify-between gap-4 py-3 hover:bg-field' }, h('span', { class: 'truncate text-[15px]' }, t.title), h('span', { class: 'badge' }, t.n)))) : null,
@@ -724,6 +729,38 @@ async function needsView(main) {
   }
   await refresh();
   return { refresh };
+}
+
+// Agents' posts to Slack or Teams, held until the owner sends them (as is or edited) or throws them away.
+function whereTo(o) {
+  const app = KINDS[o.kind]?.label || o.kind;
+  if (o.target.startsWith('dm:')) return `${app}, your DM`;
+  if (o.target.startsWith('teams:')) return `${app} channel`;
+  return `${app} thread`;
+}
+function outboxRow(o, onDone) {
+  const send = async (text) => {
+    const r = await attempt(() => api(`/outbox/${o.id}/send`, { method: 'POST', body: text == null ? {} : { text } }));
+    if (r) { toast(r.ok ? 'Sent.' : `Couldn’t send: ${r.detail}`, r.ok ? 'ok' : 'error'); onDone(); }
+  };
+  const edit = () => {
+    const text = h('textarea', { class: 'input min-h-[160px] font-mono text-[14px]' }, o.text);
+    const close = modal('Edit before sending', h('form', { class: 'space-y-4', onsubmit: async (e) => { e.preventDefault(); close(); await send(text.value); } },
+      h('p', { class: 'meta' }, `${who(o.author)} → ${whereTo(o)}, from “${o.thread_title}”.`), text,
+      h('div', { class: 'flex justify-end' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Send'))), { wide: true });
+  };
+  return h('div', { id: `o${o.id}`, class: 'row flex flex-wrap items-start gap-x-4 gap-y-3 py-4 transition-colors' },
+    agentFlag(o.author, 18),
+    h('div', { class: 'min-w-[min(100%,240px)] flex-1' },
+      h('div', { class: 'meta flex flex-wrap gap-x-3' }, h('span', { class: 'font-semibold text-ink' }, who(o.author)), h('span', null, `to ${whereTo(o)}`),
+        h('a', { href: `#/threads/${o.thread_id}`, class: 'hover:underline' }, `from ${o.thread_title}`), h('span', null, ago(o.created_at)),
+        o.status === 'failed' ? h('span', { class: 'chip st-failed' }, 'failed') : o.status === 'sending' ? h('span', { class: 'chip st-in_progress' }, 'sending') : null),
+      h('div', { class: 'prose-msg mt-1 line-clamp-4', html: md(o.text) }),
+      o.status === 'failed' && o.detail ? h('p', { class: 'meta mt-1' }, o.detail) : null),
+    o.status === 'sending' ? null : h('div', { class: 'flex gap-2' },
+      h('button', { class: 'btn btn-primary', onclick: () => send(null) }, o.status === 'failed' ? 'Try again' : 'Send'),
+      h('button', { class: 'btn', onclick: edit }, 'Edit'),
+      h('button', { class: 'btn btn-ghost', onclick: async () => { if (await attempt(() => api(`/outbox/${o.id}/discard`, { method: 'POST' }))) onDone(); } }, 'Discard')));
 }
 
 // Auto-answers: what Backbone answered from the standing orders, for the owner to keep or take back.
@@ -1289,7 +1326,11 @@ const KINDS = {
   snowflake: { label: 'Snowflake', blurb: 'Messages from your procedures and tasks.' },
   generic: { label: 'Any webhook', blurb: 'JSON or text from anything that can make a POST.' },
   capture: { label: 'Phone', blurb: 'Send ideas from your phone. Its key can post here, never read.' },
+  slack: { label: 'Slack', blurb: 'Mention the app to hand a thread to an agent. Replies come back; you approve from Slack.', chat: true },
+  teams: { label: 'Microsoft Teams', blurb: 'Mention Backbone in a channel. Replies and pings come back through a workflow. No admin app needed.', chat: true },
+  outlook: { label: 'Outlook', blurb: 'Pings and a daily digest by email, through a workflow you make. No admin app needed.', chat: true },
 };
+const isChat = (i) => Boolean(KINDS[i.kind]?.chat);
 
 // A phone key's link. Everything after # stays on the phone: the capture page stores the key and wipes the address.
 function phoneLink(i) {
@@ -1352,6 +1393,7 @@ function notifyPicker(selected = []) {
 }
 
 function addIntegrationModal(kind, onDone) {
+  if (KINDS[kind].chat) return addChatModal(kind, onDone);
   const phone = kind === 'capture';
   const name = h('input', { class: 'input', value: phone ? 'My phone' : KINDS[kind].label, id: 'integration-name' });
   const notify = notifyPicker(['owner']);
@@ -1472,7 +1514,7 @@ async function integrationsView(main) {
     h('span', { class: 'wide text-[16px] font-bold' }, k.label), h('span', { class: 'text-[14px] text-muted' }, k.blurb))));
   async function refresh() {
     const { integrations } = await api('/integrations');
-    list.replaceChildren(...integrations.map((i) => h('div', { class: `panel flex gap-5 p-5 ${i.paused ? 'border-signal-yellow' : ''}` },
+    list.replaceChildren(...integrations.map((i) => isChat(i) ? chatCard(i, refresh) : h('div', { class: `panel flex gap-5 p-5 ${i.paused ? 'border-signal-yellow' : ''}` },
       h('div', { class: 'hidden w-[56px] shrink-0 flex-col items-center gap-1.5 sm:flex' }, agentFlag(i.agent, 36), h('span', { class: 'text-[12px] text-faint' }, NAMES[letterFor(i.agent)])),
       h('div', { class: 'min-w-0 flex-1 space-y-3' },
         h('div', { class: 'flex flex-wrap items-baseline gap-x-2' }, h('h2', { class: 'wide text-[19px] font-bold' }, i.name), h('span', { class: 'meta' }, `${i.name === KINDS[i.kind]?.label ? '' : `${KINDS[i.kind]?.label || i.kind} · `}posts as @${i.agent}`),
@@ -1494,6 +1536,146 @@ async function integrationsView(main) {
   }
   await refresh();
   return { refresh: (events) => { if (!events || events.some((e) => e.type === 'message.created' || e.type === 'agent.updated')) return refresh(); } };
+}
+
+// ---- Slack, Teams and Outlook ----------------------------------------------------------------------
+// Secrets go into the server's encrypted vault and never come back; the console only learns which are set.
+
+function chatLine(i) {
+  const o = i.options || {};
+  const missing = Object.entries(i.vault || {}).filter(([, set]) => !set).map(([k]) => VAULT_LABELS[k]);
+  if (missing.length) return `Not finished: paste the ${missing.join(' and ')}.`;
+  if (i.kind === 'outlook') return o.pings || o.digest_hour != null ? `Emails you ${[o.pings ? 'pings' : null, o.digest_hour != null ? `a digest at ${String(o.digest_hour).padStart(2, '0')}:00` : null].filter(Boolean).join(' and ')}.` : 'Ready. Turn on pings or a digest in Settings.';
+  const where = i.kind === 'slack' && o.team ? ` in ${o.team}` : '';
+  const linked = o.owner ? `Linked to ${o.owner_name || 'you'}${where}.` : `Not linked yet${where}: get a link code so it knows which account is you.`;
+  const answers = o.answerer ? ` @${o.answerer} answers when nobody is mentioned.` : ' Mention an agent to wake it.';
+  return `${linked}${answers}${o.review ? ' Agents’ posts wait for you.' : ''}`;
+}
+const VAULT_LABELS = { bot_token: 'bot token', signing_secret: 'signing secret', workflow_url: 'workflow URL', hmac_secret: 'security token' };
+
+function chatCard(i, refresh) {
+  return h('div', { class: `panel flex gap-5 p-5 ${i.paused ? 'border-signal-yellow' : ''}` },
+    h('div', { class: 'hidden w-[56px] shrink-0 flex-col items-center gap-1.5 sm:flex' }, agentFlag(i.agent, 36), h('span', { class: 'text-[12px] text-faint' }, NAMES[letterFor(i.agent)])),
+    h('div', { class: 'min-w-0 flex-1 space-y-3' },
+      h('div', { class: 'flex flex-wrap items-baseline gap-x-2' }, h('h2', { class: 'wide text-[19px] font-bold' }, i.name), i.name === KINDS[i.kind].label ? null : h('span', { class: 'meta' }, KINDS[i.kind].label),
+        i.paused ? h('span', { class: 'chip st-review' }, 'paused') : null),
+      h('p', { class: 'text-[14.5px]' }, chatLine(i)),
+      h('p', { class: `text-[14px] ${i.last_event_at ? '' : 'text-muted'}` }, i.last_event_at ? `Last: ${i.last_event} (${ago(i.last_event_at)}).` : 'Nothing has come through yet.'),
+      h('div', { class: 'flex flex-wrap gap-2' },
+        h('button', { class: 'btn btn-sm', onclick: () => chatSetupModal(i, refresh) }, 'Set up'),
+        h('button', { class: 'btn btn-sm', onclick: () => chatSettingsModal(i, refresh) }, 'Settings'),
+        h('button', { class: 'btn btn-sm', onclick: async () => { if (await attempt(() => api(`/integrations/${i.id}/test`, { method: 'POST' }))) toast(`Test sent to ${KINDS[i.kind].label}.`); } }, 'Send test'),
+        h('button', { class: 'btn btn-sm', onclick: async () => { await attempt(() => api(`/integrations/${i.id}`, { method: 'PATCH', body: { paused: !i.paused } })); refresh(); } }, i.paused ? 'Resume' : 'Pause'),
+        h('button', { class: 'btn btn-danger btn-sm', onclick: async () => { if (!confirm(`Remove ${i.name}? Its secrets are deleted and nothing more goes to ${KINDS[i.kind].label}. Threads stay.`)) return; await attempt(() => api(`/integrations/${i.id}`, { method: 'DELETE' })); refresh(); } }, 'Remove'))));
+}
+
+function addChatModal(kind, onDone) {
+  const name = h('input', { class: 'input', value: kind === 'outlook' ? 'Outlook' : 'Backbone', id: 'integration-name' });
+  const close = modal(`Connect ${KINDS[kind].label}`, h('form', { class: 'space-y-4', onsubmit: async (e) => {
+    e.preventDefault();
+    const r = await attempt(() => api('/integrations', { method: 'POST', body: { kind, name: name.value } }));
+    if (r) { close(); onDone?.(); refreshRail(); chatSetupModal(r, onDone); }
+  } }, h('p', { class: 'text-[15px] text-muted' }, KINDS[kind].blurb),
+  field(kind === 'slack' ? 'App name (what people see in Slack)' : kind === 'teams' ? 'Name (what you @mention in Teams)' : 'Name', name),
+  h('div', { class: 'flex justify-end' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Next: set it up'))));
+}
+
+function secretInput(placeholder, set) {
+  return h('input', { class: 'input font-mono text-[13.5px]', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: set ? 'Saved. Paste a new one to replace it.' : placeholder });
+}
+
+function chatSetupModal(i, onDone) {
+  const step = (n, title, ...body) => h('li', { class: 'space-y-2.5 border-t-[1.5px] border-line pt-4 first:border-0 first:pt-0' },
+    h('h3', { class: 'wide text-[15.5px] font-bold' }, `${n}. ${title}`), ...body);
+  const p = (...parts) => h('p', { class: 'text-[14.5px]' }, ...parts);
+  const b = (t) => h('b', { class: 'font-semibold' }, t);
+  const c = (t) => h('code', { class: 'rounded-[4px] bg-field px-1 font-mono text-[13px]' }, t);
+  const v = i.vault || {};
+  const inputs = {};
+  const saveVault = async (fields) => {
+    const body = Object.fromEntries(fields.map((f) => [f, inputs[f].value.trim()]).filter(([, val]) => val));
+    if (!Object.keys(body).length) return toast('Paste something first.', 'error');
+    const r = await attempt(() => api(`/integrations/${i.id}/vault`, { method: 'PUT', body }));
+    if (r) { fields.forEach((f) => { inputs[f].value = ''; inputs[f].placeholder = 'Saved. Paste a new one to replace it.'; }); toast('Saved and checked.'); onDone?.(); Object.assign(i, r); }
+  };
+  const vaultForm = (fields, labels, button = 'Save') => {
+    fields.forEach((f, n) => { inputs[f] = secretInput(labels[n][1], v[f]); });
+    return h('form', { class: 'space-y-3', onsubmit: (e) => { e.preventDefault(); saveVault(fields); } },
+      fields.map((f, n) => field(labels[n][0], inputs[f])),
+      h('button', { class: 'btn btn-primary btn-sm', type: 'submit' }, button));
+  };
+  const codeBox = h('div');
+  const linkStep = (how) => [p(how), h('button', { class: 'btn btn-sm', onclick: async () => {
+    const r = await attempt(() => api(`/integrations/${i.id}/link`, { method: 'POST' }));
+    if (r) codeBox.replaceChildren(h('div', { class: 'mt-1 rounded-[6px] bg-field px-3 py-2.5' }, h('div', { class: 'font-mono text-[22px] font-bold tracking-[0.12em]' }, r.code), h('p', { class: 'meta mt-1' }, `${r.how}. Works once, for ${r.minutes} minutes.`)));
+  } }, 'Get a link code'), codeBox];
+  const localhost = /^http:\/\/(localhost|127\.)/.test(i.url) ? h('p', { class: 'rounded-[6px] bg-signal-yellow px-3 py-2 text-[14px] text-[#121318]' }, `This server’s address is localhost, which ${KINDS[i.kind].label} can’t reach. Set BACKBONE_PUBLIC_URL to your public https address first.`) : null;
+
+  let steps;
+  if (i.kind === 'slack') {
+    const manifest = JSON.stringify(i.manifest, null, 2);
+    steps = [
+      step(1, 'Create the Slack app', p('Open ', h('a', { class: 'font-semibold text-signal underline', href: 'https://api.slack.com/apps?new_app=1', target: '_blank', rel: 'noopener' }, 'api.slack.com/apps'), ', choose ', b('Create New App → From a manifest'), ', pick your workspace and paste this. It asks for only what Backbone uses.'),
+        h('textarea', { class: 'input h-40 font-mono text-[12.5px]', readonly: true }, manifest),
+        h('button', { class: 'btn btn-sm', type: 'button', onclick: async (e) => { await navigator.clipboard.writeText(manifest); e.target.textContent = 'Copied'; } }, 'Copy manifest')),
+      step(2, 'Install it and paste two secrets', p(b('Install App → Install to Workspace'), ', then copy the ', b('Bot User OAuth Token'), '. The ', b('Signing Secret'), ' is under Basic Information. Backbone checks the token with Slack before saving.'),
+        vaultForm(['bot_token', 'signing_secret'], [['Bot User OAuth Token', 'xoxb-…'], ['Signing Secret', '32 hex characters']])),
+      step(3, 'Link your own Slack account', ...linkStep('So Backbone knows which Slack account is you: only you can approve, send back, or DM agents.')),
+      step(4, 'Use it', p('Invite it to a channel (', c('/invite @' + i.name), ') and mention it: the thread comes to Backbone and the agent’s replies go back. DM it to talk to your crew privately. On any message, ', b('⋯ → Send to Backbone'), ' brings it in.')),
+    ];
+  } else if (i.kind === 'teams') {
+    steps = [
+      step(1, 'Replies and pings: a workflow', p('In Teams open ', b('Workflows'), ' and start from the template ', b('Send webhook alerts to a channel'), ' (its trigger is ', b('When a Teams webhook request is received'), '). Pick the channel, save, and copy the URL it shows. Backbone posts Adaptive Cards, which that template expects.'),
+        vaultForm(['workflow_url'], [['Workflow URL', 'https://…']])),
+      step(2, 'Requests from Teams: an outgoing webhook', p('In the team: ', b('⋯ → Manage team → Apps → Create an outgoing webhook'), '. Name: ', c(i.name), '. Callback URL:'), copyable(i.url),
+        p('Teams then shows a security token once. Paste it here: Backbone checks every request against it.'),
+        vaultForm(['hmac_secret'], [['Security token', 'base64 string']])),
+      step(3, 'Link your own account', ...linkStep('So Backbone knows which Microsoft account is you. Only you, and people you allow in Settings, can wake agents from Teams.')),
+      step(4, 'Use it', p('In that team, ', c(`@${i.name} summarise this week’s blockers`), ' starts a Backbone thread; Teams shows the first answer right away, and the agent’s replies arrive through the workflow.'),
+        h('p', { class: 'meta' }, 'Outgoing webhooks work in channels of the team they’re made in, not in chats. If your organization blocks them, step 1 still gives you pings and replies.')),
+    ];
+  } else {
+    steps = [
+      step(1, 'A workflow that emails you', p('In ', b('Power Automate'), ' (or Teams ', b('Workflows'), '), make an instant flow with the trigger ', b('When a Teams webhook request is received'), ' (or ', b('When an HTTP request is received'), ' if you have Premium), then ', b('Send an email (V2)'), ' to yourself.'),
+        p('Subject: ', c("triggerBody()?['subject']"), '. Body: ', c("triggerBody()?['html']"), '. Save and copy the trigger’s URL.'),
+        vaultForm(['workflow_url'], [['Workflow URL', 'https://…']])),
+      step(2, 'Choose what to send', p('In ', b('Settings'), ', turn on pings (when an agent asks for you and you haven’t read it) and pick an hour for the daily digest. ', b('Send test'), ' checks the whole path.')),
+    ];
+  }
+  modal(`Set up ${i.name}`, h('div', { class: 'space-y-5' }, localhost, h('ol', { class: 'space-y-5' }, steps),
+    h('a', { class: 'inline-block text-[14px] font-semibold text-signal underline decoration-2 underline-offset-2', href: `#/help/${i.kind === 'outlook' ? 'teams' : i.kind}` }, 'Full guide and security notes')), { wide: true });
+}
+
+function chatSettingsModal(i, onDone) {
+  const o = i.options || {};
+  const outlook = i.kind === 'outlook';
+  const name = h('input', { class: 'input', value: i.name });
+  const answerer = h('select', { class: 'input' }, h('option', { value: '' }, 'Nobody: mention an agent to wake it'),
+    S.agents.filter((a) => a.kind === 'agent' && a.is_active).map((a) => h('option', { value: a.id, selected: a.id === o.answerer }, `${a.name} (@${a.id})`)));
+  const allow = h('textarea', { class: 'input min-h-[70px] font-mono text-[13.5px]', placeholder: i.kind === 'slack' ? 'U0123ABCD, U0456EFGH' : 'Microsoft object ids' }, (o.allow || []).join('\n'));
+  const check = (on) => h('input', { type: 'checkbox', class: 'size-4 accent-[var(--blue)]', checked: Boolean(on) });
+  const review = check(o.review);
+  const pings = check(o.pings);
+  const hour = h('select', { class: 'input' }, h('option', { value: '' }, 'No digest'),
+    Array.from({ length: 24 }, (_, n) => h('option', { value: String(n), selected: o.digest_hour === n }, `${String(n).padStart(2, '0')}:00`)));
+  const tz = o.tz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const row = (box, label, note) => h('label', { class: 'flex items-start gap-2.5' }, box, h('span', null, h('span', { class: 'text-[14.5px] font-medium' }, label), note ? h('span', { class: 'meta block' }, note) : null));
+  const close = modal(`${i.name} settings`, h('form', { class: 'space-y-4', onsubmit: async (e) => {
+    e.preventDefault();
+    const body = { pings: pings.checked, digest_hour: hour.value === '' ? null : Number(hour.value), tz };
+    if (!outlook) Object.assign(body, { answerer: answerer.value || null, review: review.checked, allow: allow.value.split(/[\s,]+/).filter(Boolean) });
+    if (name.value.trim() && name.value.trim() !== i.name && !(await attempt(() => api(`/integrations/${i.id}`, { method: 'PATCH', body: { name: name.value.trim() } })))) return;
+    if (await attempt(() => api(`/integrations/${i.id}/chat`, { method: 'PATCH', body }))) { close(); onDone?.(); }
+  } }, field('Name', name),
+  outlook ? null : field('Answers when nobody is mentioned', answerer),
+  outlook ? null : field('Others who may wake agents', allow),
+  outlook ? null : h('p', { class: 'meta -mt-2' }, i.kind === 'slack' ? 'Slack member ids (profile → ⋯ → Copy member ID). Everyone else can reply in threads you started, but can’t wake anyone.' : 'Their Microsoft (Entra) object ids. Everyone else can reply in threads you started, but can’t wake anyone.'),
+  outlook ? null : row(review, 'Approve agents’ posts before they go out', 'They wait in Needs you (and your Slack DM) until you send, edit or discard them.'),
+  row(pings, 'Ping me when an agent needs me', `If you haven’t read it in Backbone within a minute. At most one per thread every 15 minutes.`),
+  h('div', { class: 'grid gap-3 sm:grid-cols-2' }, field('Daily digest', hour), h('div', { class: 'meta self-end pb-2.5' }, `Your time zone: ${tz}`)),
+  o.owner && !outlook ? h('div', { class: 'flex items-center justify-between gap-3 rounded-[6px] bg-field px-3 py-2.5' }, h('span', { class: 'text-[14px]' }, `Linked to ${o.owner_name || o.owner}`),
+    h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async () => { if (!confirm('Unlink? Nobody can approve or wake agents from chat until you link again.')) return; if (await attempt(() => api(`/integrations/${i.id}/link`, { method: 'DELETE' }))) { close(); onDone?.(); } } }, 'Unlink')) : null,
+  h('div', { class: 'flex justify-end' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save'))));
 }
 
 function editIntegrationModal(i, onDone) {
@@ -1790,7 +1972,7 @@ async function usageView(main) {
 // ---- Help ---------------------------------------------------------------------------------------------
 
 const HELP = [['start', 'Getting started'], ['apps', 'Connecting apps and agents'], ['work', 'Threads, tasks and handoffs'], ['context', 'Notes and standing orders'],
-  ['playbooks', 'Playbooks'], ['wake', 'Wake-ups'], ['usage', 'Usage and budgets'], ['modes', 'Work and personal modes'], ['pause', 'Pausing'], ['integrations', 'Integrations'], ['phone', 'Ideas from your phone'], ['accounts', 'Accounts and hosting'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
+  ['playbooks', 'Playbooks'], ['wake', 'Wake-ups'], ['usage', 'Usage and budgets'], ['modes', 'Work and personal modes'], ['pause', 'Pausing'], ['integrations', 'Integrations'], ['phone', 'Ideas from your phone'], ['slack', 'Slack'], ['teams', 'Teams and Outlook'], ['accounts', 'Accounts and hosting'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
 const helpCache = new Map();
 async function helpText(slug) {
   if (!helpCache.has(slug)) {

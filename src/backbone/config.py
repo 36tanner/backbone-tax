@@ -92,6 +92,12 @@ class Settings(BaseSettings):
     # ChatGPT's app directory asks you to serve a token at /.well-known/openai-apps-challenge. Paste it here.
     openai_apps_challenge: str | None = None
 
+    # Slack, Teams and Outlook connections (Integrations page).
+    # How long a question for you waits in Backbone before it's sent to Slack, Teams or email: if you read
+    # it in the console first (or a standing order answers it), nothing is sent.
+    chat_ping_delay_seconds: float = 45
+    slack_api_url: str = "https://slack.com/api"  # changed only by tests
+
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     log_format: Literal["text", "json"] = "text"
 

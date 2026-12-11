@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -88,6 +88,9 @@ class IntegrationOut(BaseModel):
     secret: str = Field(description="Signs or authenticates each delivery; see the help page for each kind.")
     notify: list[str] = Field(default=[], description="Who is @mentioned when a thread starts or something fails.")
     agents: list[str] = Field(default=[], description="Phone keys only: agents an idea may be addressed to.")
+    options: dict[str, Any] = Field(default={}, description="Slack, Teams, Outlook: who answers, who's allowed, pings.")
+    vault: dict[str, bool] = Field(default={}, description="Which secrets are saved (never their values).")
+    manifest: dict[str, Any] | None = Field(default=None, description="Slack only: the app manifest to create it from.")
     paused: bool = False
     created_at: datetime
     last_event_at: datetime | None = None

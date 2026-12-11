@@ -29,6 +29,9 @@ from pydantic import BaseModel, Field
 from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
 
+from backbone.chat import CHAT_KINDS
+from backbone.chat import slack as slack_chat
+from backbone.chat import teams as teams_chat
 from backbone.db.models import Integration
 from backbone.hub import Hub
 from backbone.schemas import IntegrationOut
@@ -343,6 +346,21 @@ def webhook_route(hub: Hub) -> Route:
             return JSONResponse({"detail": "Too large."}, status_code=413)
         headers = {k.lower(): v for k, v in request.headers.items()}
         secret_key = hub.settings.effective_secret_key
+        async with hub.db.session() as s:
+            integration = await s.get(Integration, integration_id)
+            chat = integration.kind if integration is not None and integration.kind in CHAT_KINDS else None
+            paused = integration is not None and (
+                integration.paused_at is not None or integration.workspace_id in hub.paused_workspaces
+            )
+        if chat:
+            # Slack and Teams sign requests their own way; each module checks before reading anything.
+            if paused:
+                return JSONResponse({"ok": True, "type": "message", "text": "Backbone is paused right now."})
+            if chat == "slack":
+                return await slack_chat.handle(hub, integration_id, headers, raw)
+            if chat == "teams":
+                return await teams_chat.handle(hub, integration_id, headers, raw)
+            return JSONResponse({"detail": "Unknown hook or bad signature."}, status_code=401)
         async with hub.db.session() as s:
             integration = await s.get(Integration, integration_id)
             if integration is None or not verified(svc.secret_for(secret_key, integration), headers, raw):

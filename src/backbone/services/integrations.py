@@ -34,6 +34,9 @@ KINDS = {
     "snowflake": ("Snowflake", "snowflake", "Posts messages sent from Snowflake procedures and tasks."),
     "generic": ("Webhook", "webhook", "Posts whatever is sent to its webhook."),
     "capture": ("Phone", "phone", "Posts the ideas you send from your phone. Its key can post, never read."),
+    "slack": ("Slack", "slack", "Brings Slack threads and DMs in, and posts the crew's replies back."),
+    "teams": ("Microsoft Teams", "teams", "Brings Teams @mentions in, and posts replies and pings back."),
+    "outlook": ("Outlook", "outlook", "Emails you what needs you, and a daily digest."),
 }
 MAX_INTEGRATIONS = 50
 
@@ -57,7 +60,15 @@ def secret_for(server_key: str, integration: Integration) -> str:
 
 
 def integration_out(i: Integration, *, base: str, server_key: str) -> IntegrationOut:
+    from backbone.chat import CHAT_KINDS, common
+    from backbone.chat import slack as slack_chat
+
+    chat = i.kind in CHAT_KINDS
+    options = {k: v for k, v in (i.settings or {}).items() if k not in {"dm", "last_digest"}} if chat else {}
     return IntegrationOut(
+        options=options,
+        vault=common.vault_status(server_key, i) if chat else {},
+        manifest=slack_chat.manifest(i.name, f"{base}/hooks/{i.id}") if i.kind == "slack" else None,
         id=i.id,
         kind=i.kind,
         name=i.name,
