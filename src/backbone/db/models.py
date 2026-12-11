@@ -369,12 +369,18 @@ class Integration(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)  # the unguessable part of /hooks/<id>
     workspace_id: Mapped[str] = _ws_column()
     agent_id: Mapped[str] = mapped_column(String(64))
-    kind: Mapped[str] = mapped_column(String(32))  # github | azure_devops | databricks | snowflake | generic
+    kind: Mapped[str] = mapped_column(String(32))  # github | azure_devops | ... | generic | capture | slack | teams
     name: Mapped[str] = mapped_column(String(128))
     # Who gets @mentioned when a thread starts, and on events that need attention (failures, change requests).
     notify: Mapped[list[str]] = mapped_column(JSON, default=list)
     # Mixed into the signing secret, which is derived from the server key and never stored; new salt, new secret.
     salt: Mapped[str] = mapped_column(String(32))
+    # Per-kind settings that aren't secret: which agents a phone key may address, a Slack connection's
+    # allowlist and who answers there.
+    settings: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict, nullable=True)
+    # Secrets another system gave us (a Slack bot token, a Teams workflow URL), as one JSON object
+    # encrypted with a key derived from the server secret. Never sent back to the console.
+    vault: Mapped[str | None] = mapped_column(Text, nullable=True)
     paused_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     last_event_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

@@ -87,6 +87,7 @@ class IntegrationOut(BaseModel):
     url: str = Field(description="Where the other system sends events.")
     secret: str = Field(description="Signs or authenticates each delivery; see the help page for each kind.")
     notify: list[str] = Field(default=[], description="Who is @mentioned when a thread starts or something fails.")
+    agents: list[str] = Field(default=[], description="Phone keys only: agents an idea may be addressed to.")
     paused: bool = False
     created_at: datetime
     last_event_at: datetime | None = None

@@ -40,6 +40,7 @@ class Hub:
         self.sign_in_per_ip = Limiter(30, 600)
         self.sign_in_per_email = Limiter(10, 900)
         self.sign_up_per_ip = Limiter(5, 3600)
+        self.capture_limit = Limiter(60, 3600)  # ideas per phone key per hour
         # Every mode and the account that owns it (None: the server owner), oldest first, and which are
         # paused (or belong to a disabled account); refreshed whenever either changes.
         self.workspace_owner: dict[str, str | None] = {DEFAULT_WORKSPACE: None}

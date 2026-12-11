@@ -1288,7 +1288,28 @@ const KINDS = {
   databricks: { label: 'Databricks', blurb: 'Job failures and alerts, one thread per job.' },
   snowflake: { label: 'Snowflake', blurb: 'Messages from your procedures and tasks.' },
   generic: { label: 'Any webhook', blurb: 'JSON or text from anything that can make a POST.' },
+  capture: { label: 'Phone', blurb: 'Send ideas from your phone. Its key can post here, never read.' },
 };
+
+// A phone key's link. Everything after # stays on the phone: the capture page stores the key and wipes the address.
+function phoneLink(i) {
+  const origin = i.url.replace(/\/hooks\/.*$/, '');
+  const params = new URLSearchParams({ k: `${i.id}.${i.secret}`, n: modeName(S.ws) });
+  if (i.agents?.length) params.set('a', i.agents.join(','));
+  return `${origin}/capture#${params}`;
+}
+
+function agentPicker(selected = []) {
+  const agents = S.agents.filter((a) => a.kind === 'agent' && a.is_active);
+  const boxes = agents.map((a) => {
+    const box = h('input', { type: 'checkbox', class: 'size-4 accent-[var(--blue)]', checked: selected.includes(a.id) });
+    box.dataset.id = a.id;
+    return h('label', { class: 'flex items-center gap-2 text-[14.5px]' }, box, `@${a.id}`);
+  });
+  const el = h('div', { class: 'flex flex-wrap gap-x-5 gap-y-1.5' }, boxes.length ? boxes : h('span', { class: 'meta' }, 'No agents yet: ideas go to you.'));
+  el.value = () => [...el.querySelectorAll('input:checked')].map((b) => b.dataset.id);
+  return el;
+}
 
 function copyable(value, { secret = false } = {}) {
   const code = h('code', { class: 'min-w-0 flex-1 truncate rounded-[5px] bg-field px-2.5 py-1.5 font-mono text-[13px]' }, secret ? '•'.repeat(24) : value);
@@ -1309,6 +1330,10 @@ function setupSteps(i) {
       step('On each job: ', b('Job notifications → Add notification'), ', pick this destination, tick Failure.')],
     snowflake: [step('Snowflake’s own webhooks only reach Slack, Teams and PagerDuty, so post from a small Python procedure.'), step('The help page has the SQL to copy, with an external access integration and a secret.')],
     generic: [step('POST JSON or text to the webhook URL with ', h('code', null, 'Authorization: Bearer <secret>'), '.'), step('Send ', h('code', null, 'subject'), ' to pick the thread, ', h('code', null, 'text'), ' for the message, ', h('code', null, 'urgent: true'), ' to notify.')],
+    capture: [step('Open the phone link on your phone (send it to yourself, or tap ', b('Set up this phone'), ' if you’re signed in there). It stores the key and clears it from the address bar.'),
+      step('Add the page to your home screen: Safari ', b('Share → Add to Home Screen'), ', Chrome ', b('⋮ → Add to Home screen'), '. On Android it then shows up in the share sheet.'),
+      step('iPhone share sheet: make a Shortcut that takes Text, then ', b('Get Contents of URL'), ': the webhook URL, method POST, header ', h('code', null, 'Authorization: Bearer <secret>'), ', JSON body ', h('code', null, 'text'), ' = Shortcut Input.'),
+      step('Ideas land in this mode’s Ideas thread and in Needs you. Tick agents below to let ideas be addressed to them.')],
   }[i.kind] || [];
   return h('div', { class: 'space-y-3' }, h('ol', { class: 'list-decimal space-y-1.5 pl-5 text-[14.5px]' }, steps),
     h('a', { class: 'inline-block text-[14px] font-semibold text-signal underline decoration-2 underline-offset-2', href: '#/help/integrations' }, 'Full setup guide'));
@@ -1327,19 +1352,23 @@ function notifyPicker(selected = []) {
 }
 
 function addIntegrationModal(kind, onDone) {
-  const name = h('input', { class: 'input', value: KINDS[kind].label, id: 'integration-name' });
+  const phone = kind === 'capture';
+  const name = h('input', { class: 'input', value: phone ? 'My phone' : KINDS[kind].label, id: 'integration-name' });
   const notify = notifyPicker(['owner']);
+  const agents = phone ? agentPicker([]) : null;
   const close = modal(`Connect ${KINDS[kind].label}`, h('form', { class: 'space-y-4', onsubmit: async (e) => {
     e.preventDefault();
-    const r = await attempt(() => api('/integrations', { method: 'POST', body: { kind, name: name.value, notify: notify.value() } }));
+    const r = await attempt(() => api('/integrations', { method: 'POST', body: { kind, name: name.value, notify: notify.value(), agents: agents?.value() || [] } }));
     if (r) { close(); onDone?.(); refreshRail(); integrationReadyModal(r); }
   } }, h('p', { class: 'text-[15px] text-muted' }, KINDS[kind].blurb), field('Name', name),
-  h('div', null, h('span', { class: 'label' }, 'Notify when a thread starts or something fails'), notify),
-  h('div', { class: 'flex justify-end' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Create webhook'))));
+  phone ? h('div', null, h('span', { class: 'label' }, 'Ideas can be addressed to'), agents, h('p', { class: 'meta mt-1.5' }, 'Only these agents can be woken from the phone. Leave empty and ideas just wait for you.')) : null,
+  h('div', null, h('span', { class: 'label' }, phone ? 'Notify on every idea' : 'Notify when a thread starts or something fails'), notify),
+  h('div', { class: 'flex justify-end' }, h('button', { class: 'btn btn-primary', type: 'submit' }, phone ? 'Create phone key' : 'Create webhook'))));
 }
 
 function integrationReadyModal(i) {
   modal(`${i.name} is ready`, h('div', { class: 'space-y-4' },
+    i.kind === 'capture' ? [field('Phone link', copyable(phoneLink(i), { secret: true })), h('a', { class: 'btn btn-primary', href: phoneLink(i) }, 'Set up this phone')] : null,
     field('Webhook URL', copyable(i.url)), field('Secret', copyable(i.secret, { secret: true })),
     /^http:\/\/(localhost|127\.)/.test(i.url) ? h('p', { class: 'rounded-[6px] bg-signal-yellow px-3 py-2 text-[14px] text-[#121318]' }, 'This URL is localhost, which other services can’t reach. Set BACKBONE_PUBLIC_URL to your public address first.') : null,
     setupSteps(i)), { wide: true });
@@ -1449,9 +1478,12 @@ async function integrationsView(main) {
         h('div', { class: 'flex flex-wrap items-baseline gap-x-2' }, h('h2', { class: 'wide text-[19px] font-bold' }, i.name), h('span', { class: 'meta' }, `${i.name === KINDS[i.kind]?.label ? '' : `${KINDS[i.kind]?.label || i.kind} · `}posts as @${i.agent}`),
           i.paused ? h('span', { class: 'chip st-review' }, 'paused') : null),
         h('p', { class: `text-[14px] ${i.last_event_at ? '' : 'text-muted'}` }, i.last_event_at ? `Last delivery ${ago(i.last_event_at)}: ${i.last_event}. ${i.event_count} posted so far.` : 'Waiting for the first delivery.'),
+        i.kind === 'capture' ? field('Phone link', copyable(phoneLink(i), { secret: true })) : null,
         h('div', { class: 'grid gap-2 md:grid-cols-2 [&>*]:min-w-0' }, field('Webhook URL', copyable(i.url)), field('Secret', copyable(i.secret, { secret: true }))),
-        h('div', { class: 'meta' }, i.notify.length ? `Notifies ${i.notify.map((n) => (n === 'owner' ? 'you' : `@${n}`)).join(', ')}` : 'Notifies nobody: threads just appear.'),
+        h('div', { class: 'meta' }, i.kind === 'capture' ? `Ideas can be addressed to ${i.agents.length ? i.agents.map((a) => `@${a}`).join(', ') : 'nobody: they wait for you'}.` : null,
+          i.kind === 'capture' ? ' ' : null, i.notify.length ? `Notifies ${i.notify.map((n) => (n === 'owner' ? 'you' : `@${n}`)).join(', ')}` : 'Notifies nobody: threads just appear.'),
         h('div', { class: 'flex flex-wrap gap-2' },
+          i.kind === 'capture' ? h('a', { class: 'btn btn-sm', href: phoneLink(i) }, 'Set up this phone') : null,
           h('button', { class: 'btn btn-sm', onclick: () => integrationReadyModal(i) }, 'Setup steps'),
           h('button', { class: 'btn btn-sm', onclick: () => editIntegrationModal(i, refresh) }, 'Edit'),
           h('button', { class: 'btn btn-sm', onclick: async () => { await attempt(() => api(`/integrations/${i.id}`, { method: 'PATCH', body: { paused: !i.paused } })); refresh(); } }, i.paused ? 'Resume' : 'Pause'),
@@ -1465,12 +1497,17 @@ async function integrationsView(main) {
 }
 
 function editIntegrationModal(i, onDone) {
+  const phone = i.kind === 'capture';
   const name = h('input', { class: 'input', value: i.name });
   const notify = notifyPicker(i.notify);
+  const agents = phone ? agentPicker(i.agents) : null;
   const close = modal(`Edit ${i.name}`, h('form', { class: 'space-y-4', onsubmit: async (e) => {
     e.preventDefault();
-    if (await attempt(() => api(`/integrations/${i.id}`, { method: 'PATCH', body: { name: name.value, notify: notify.value() } }))) { close(); onDone?.(); }
-  } }, field('Name', name), h('div', null, h('span', { class: 'label' }, 'Notify when a thread starts or something fails'), notify),
+    const body = { name: name.value, notify: notify.value(), ...(phone ? { agents: agents.value() } : {}) };
+    if (await attempt(() => api(`/integrations/${i.id}`, { method: 'PATCH', body }))) { close(); onDone?.(); if (phone) toast('Saved. Open the phone link again so the phone knows who it can address.'); }
+  } }, field('Name', name),
+  phone ? h('div', null, h('span', { class: 'label' }, 'Ideas can be addressed to'), agents) : null,
+  h('div', null, h('span', { class: 'label' }, phone ? 'Notify on every idea' : 'Notify when a thread starts or something fails'), notify),
   h('div', { class: 'flex justify-end' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save'))));
 }
 
@@ -1753,7 +1790,7 @@ async function usageView(main) {
 // ---- Help ---------------------------------------------------------------------------------------------
 
 const HELP = [['start', 'Getting started'], ['apps', 'Connecting apps and agents'], ['work', 'Threads, tasks and handoffs'], ['context', 'Notes and standing orders'],
-  ['playbooks', 'Playbooks'], ['wake', 'Wake-ups'], ['usage', 'Usage and budgets'], ['modes', 'Work and personal modes'], ['pause', 'Pausing'], ['integrations', 'Integrations'], ['accounts', 'Accounts and hosting'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
+  ['playbooks', 'Playbooks'], ['wake', 'Wake-ups'], ['usage', 'Usage and budgets'], ['modes', 'Work and personal modes'], ['pause', 'Pausing'], ['integrations', 'Integrations'], ['phone', 'Ideas from your phone'], ['accounts', 'Accounts and hosting'], ['security', 'Security and privacy'], ['faq', 'Troubleshooting']];
 const helpCache = new Map();
 async function helpText(slug) {
   if (!helpCache.has(slug)) {

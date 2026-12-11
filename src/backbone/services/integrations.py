@@ -4,6 +4,9 @@ Each integration posts as its own crew member (kind "integration", no token). Ev
 subject (a pull request, a work item, a job) stack in one thread, so agents read one conversation per
 thing instead of a firehose. The signing secret is derived from the server key and a per-integration
 salt; it is never stored, and rotating the salt issues a new one.
+
+A phone key (kind "capture") is the same thing pointed the other way: the owner's ideas, sent from a
+phone with a key that can post into one mode and read nothing, addressed only to agents the owner picked.
 """
 
 from __future__ import annotations
@@ -12,7 +15,7 @@ import hashlib
 import hmac
 import secrets
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +33,7 @@ KINDS = {
     "databricks": ("Databricks", "databricks", "Posts Databricks job and alert notifications."),
     "snowflake": ("Snowflake", "snowflake", "Posts messages sent from Snowflake procedures and tasks."),
     "generic": ("Webhook", "webhook", "Posts whatever is sent to its webhook."),
+    "capture": ("Phone", "phone", "Posts the ideas you send from your phone. Its key can post, never read."),
 }
 MAX_INTEGRATIONS = 50
 
@@ -44,6 +48,7 @@ class Incoming:
     summary: str  # a few words for the integrations list ("pull_request opened")
     urgent: bool = False  # failures and change requests @mention the notify list even mid-thread
     delivery_id: str | None = None  # the sender's own id for this delivery, to drop retries
+    mentions: list[str] = field(default_factory=list)  # agents the sender addressed (phone keys only)
 
 
 def secret_for(server_key: str, integration: Integration) -> str:
@@ -60,6 +65,7 @@ def integration_out(i: Integration, *, base: str, server_key: str) -> Integratio
         url=f"{base}/hooks/{i.id}",
         secret=secret_for(server_key, i),
         notify=list(i.notify or []),
+        agents=list((i.settings or {}).get("agents") or []),
         paused=i.paused_at is not None,
         created_at=i.created_at,
         last_event_at=i.last_event_at,
@@ -77,6 +83,21 @@ async def _check_notify(session: AsyncSession, ws: str, notify: Sequence[str]) -
     return ids
 
 
+async def _check_agents(session: AsyncSession, ws: str, agents: Sequence[str]) -> list[str]:
+    """Agents a phone key may address: real, active agents in this mode (not the owner, not integrations)."""
+    ids = sorted({agents_svc.normalize_id(a) for a in agents if a and a.strip()})
+    if not ids:
+        return []
+    q = select(Agent.id).where(
+        Agent.workspace_id == ws, Agent.id.in_(ids), Agent.kind == "agent", Agent.is_active.is_(True)
+    )
+    rows = await session.execute(q)
+    unknown = sorted(set(ids) - set(rows.scalars()))
+    if unknown:
+        raise Invalid(f"No agent(s) {', '.join(unknown)} in this mode.")
+    return ids
+
+
 async def _free_agent_id(session: AsyncSession, ws: str, base: str) -> str:
     for n in range(1, 100):
         candidate = base if n == 1 else f"{base}-{n}"
@@ -85,7 +106,15 @@ async def _free_agent_id(session: AsyncSession, ws: str, base: str) -> str:
     raise Invalid("Too many integrations of that kind.")
 
 
-async def create(session: AsyncSession, ws: str, kind: str, name: str | None, notify: Sequence[str]) -> Integration:
+async def create(
+    session: AsyncSession,
+    ws: str,
+    kind: str,
+    name: str | None,
+    notify: Sequence[str],
+    *,
+    agents: Sequence[str] = (),
+) -> Integration:
     if kind not in KINDS:
         raise Invalid(f"kind must be one of {sorted(KINDS)}.")
     count = len((await session.execute(select(Integration.id).where(Integration.workspace_id == ws))).all())
@@ -103,6 +132,7 @@ async def create(session: AsyncSession, ws: str, kind: str, name: str | None, no
         name=name,
         notify=await _check_notify(session, ws, notify),
         salt=secrets.token_hex(8),
+        settings={"agents": await _check_agents(session, ws, agents)} if kind == "capture" else {},
     )
     session.add(integration)
     await session.flush()
@@ -130,6 +160,7 @@ async def update(
     notify: Sequence[str] | None = None,
     paused: bool | None = None,
     new_secret: bool = False,
+    agents: Sequence[str] | None = None,
 ) -> Integration:
     i = await get(session, ws, integration_id)
     if name is not None:
@@ -138,6 +169,10 @@ async def update(
         agent.name = i.name
     if notify is not None:
         i.notify = await _check_notify(session, ws, notify)
+    if agents is not None:
+        if i.kind != "capture":
+            raise Invalid("Only phone keys address agents directly.")
+        i.settings = {**(i.settings or {}), "agents": await _check_agents(session, ws, agents)}
     if paused is not None:
         i.paused_at = (i.paused_at or utcnow()) if paused else None
     if new_secret:
@@ -167,6 +202,14 @@ async def deliver(session: AsyncSession, integration: Integration, event: Incomi
             await session.delete(link)
             link = None
     mentions = list(integration.notify or []) if (link is None or event.urgent) else []
+    if event.mentions:
+        allowed = set((integration.settings or {}).get("agents") or [])
+        refused = sorted(set(event.mentions) - allowed)
+        if refused:
+            names = ", ".join(sorted(allowed)) or "nobody yet (pick agents on the Integrations page)"
+            raise Invalid(f"This key can't address {', '.join(refused)}. It can address: {names}.")
+        active = await agents_svc.active_ids(session, integration.workspace_id)
+        mentions += [m for m in event.mentions if m in active and m not in mentions]
     result = await threads_svc.post_message(
         session,
         actor,

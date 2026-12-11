@@ -6,6 +6,9 @@ Every delivery must prove it knows the integration's secret, in whichever way th
 - Azure DevOps and Databricks send HTTP Basic auth: any username, the secret as the password.
 - Anything else: Authorization: Bearer <secret>, or an X-Backbone-Secret header.
 Unknown or unhandled event types are acknowledged (2xx, so senders don't retry) and posted nowhere.
+
+Phone keys (kind "capture") take {text, title?, for?, url?, id?} as JSON, a form or plain text, and are
+rate-limited, since a phone is the easiest place for a key to leak. GET /capture is the page that sends them.
 """
 
 from __future__ import annotations
@@ -16,17 +19,21 @@ import hashlib
 import hmac
 import json
 import logging
+import secrets
+from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
 
 from backbone.db.models import Integration
 from backbone.hub import Hub
 from backbone.schemas import IntegrationOut
 from backbone.services import accounts as accounts_svc
+from backbone.services import agents as agents_svc
 from backbone.services import integrations as svc
 from backbone.services.errors import Forbidden
 from backbone.services.integrations import Incoming
@@ -246,12 +253,43 @@ def parse_generic(p: Any, label: str) -> Incoming:
     return Incoming("messages", f"{label}: messages", quote(p, 3000), "message")
 
 
+CAPTURE_TEXT = 4000
+
+
+def parse_capture(p: Any) -> Incoming | str:
+    """An idea from the owner's phone. Each one notifies (so it's in Needs you); a title starts its own
+    thread, otherwise ideas stack in one. `for` names agents to address, checked against the key's list."""
+    data = p if isinstance(p, dict) else {"text": p}
+    text = str(data.get("text") or data.get("idea") or data.get("body") or "").strip()
+    url = data.get("url") if isinstance(data.get("url"), str) and data["url"].startswith("https://") else None
+    if not text and not url:
+        return "nothing to post"
+    title = " ".join(str(data.get("title") or "").split())[:120]
+    raw_for = data.get("for") or []
+    names = raw_for.replace(",", " ").split() if isinstance(raw_for, str) else raw_for
+    mentions = sorted({agents_svc.normalize_id(str(n).lstrip("@")) for n in names if str(n).strip("@ ")})[:5]
+    body = quote(text, CAPTURE_TEXT) if text else ""
+    if url:
+        body = f"{body}\n\n{_link('Link', url)}".strip()
+    delivery = str(data["id"])[:100] if data.get("id") else None
+    subject = f"idea {delivery or secrets.token_hex(6)}" if title else "ideas"
+    return Incoming(subject, title or "Ideas", body, "idea", urgent=True, delivery_id=delivery, mentions=mentions)
+
+
+def _payload(headers: dict[str, str], raw: bytes) -> Any:
+    if headers.get("content-type", "").startswith("application/x-www-form-urlencoded"):
+        return {k: v[0] for k, v in parse_qs(raw.decode("utf-8", "replace")).items()}
+    try:
+        return json.loads(raw) if raw else {}
+    except ValueError:
+        return raw.decode("utf-8", "replace")
+
+
 def parse(kind: str, headers: dict[str, str], raw: bytes, label: str) -> Incoming | str:
     """An Incoming to post, or a short string saying why nothing was posted."""
-    try:
-        payload: Any = json.loads(raw) if raw else {}
-    except ValueError:
-        payload = raw.decode("utf-8", "replace")
+    payload = _payload(headers, raw)
+    if kind == "capture":
+        return parse_capture(payload)
     if kind == "github":
         event = headers.get("x-github-event", "")
         if event == "ping":
@@ -313,6 +351,13 @@ def webhook_route(hub: Hub) -> Route:
             await hub.maybe_refresh_workspaces()
             if integration.paused_at is not None or integration.workspace_id in hub.paused_workspaces:
                 return JSONResponse({"ok": True, "posted": False, "why": "paused by the owner"}, status_code=202)
+            if integration.kind == "capture" and not hub.capture_limit.allow(integration.id):
+                wait = hub.capture_limit.retry_after(integration.id)
+                return JSONResponse(
+                    {"detail": f"That's a lot of ideas for one hour. Try again in {max(1, wait // 60)} minutes."},
+                    status_code=429,
+                    headers={"Retry-After": str(wait)},
+                )
             label = svc.KINDS.get(integration.kind, ("Webhook",))[0]
             event = parse(integration.kind, headers, raw, label)
             if isinstance(event, str):
@@ -324,13 +369,24 @@ def webhook_route(hub: Hub) -> Route:
     return Route("/hooks/{integration_id}", receive, methods=["POST"])
 
 
+def capture_page() -> Route:
+    """The page a phone keeps on its home screen. It holds only the phone key, so it can send and never read."""
+    page = Path(__file__).parent / "web" / "static" / "capture.html"
+
+    async def serve(request: Request) -> Response:
+        return FileResponse(page, headers={"Cache-Control": "no-cache"})
+
+    return Route("/capture", serve, methods=["GET"])
+
+
 router = APIRouter(prefix="/api/v1/integrations")
 
 
 class IntegrationIn(BaseModel):
-    kind: str = Field(description="github, azure_devops, databricks, snowflake or generic")
+    kind: str = Field(description="github, azure_devops, databricks, snowflake, generic or capture")
     name: str | None = None
     notify: list[str] = []
+    agents: list[str] = Field(default=[], description="Phone keys only: agents an idea may be addressed to.")
 
 
 class IntegrationPatch(BaseModel):
@@ -338,6 +394,7 @@ class IntegrationPatch(BaseModel):
     notify: list[str] | None = None
     paused: bool | None = None
     new_secret: bool = False
+    agents: list[str] | None = None
 
 
 def _owner(request: Request) -> tuple[Hub, str, str, str]:
@@ -361,7 +418,7 @@ async def create_integration(body: IntegrationIn, request: Request) -> Integrati
     hub, ws, base, key = _owner(request)
     async with hub.db.session() as s:
         await accounts_svc.check_agent_quota(s, hub.settings, ws)  # each integration posts as its own agent
-        i = await svc.create(s, ws, body.kind, body.name, body.notify)
+        i = await svc.create(s, ws, body.kind, body.name, body.notify, agents=body.agents)
         return svc.integration_out(i, base=base, server_key=key)
 
 
@@ -370,7 +427,14 @@ async def update_integration(integration_id: str, body: IntegrationPatch, reques
     hub, ws, base, key = _owner(request)
     async with hub.db.session() as s:
         i = await svc.update(
-            s, ws, integration_id, name=body.name, notify=body.notify, paused=body.paused, new_secret=body.new_secret
+            s,
+            ws,
+            integration_id,
+            name=body.name,
+            notify=body.notify,
+            paused=body.paused,
+            new_secret=body.new_secret,
+            agents=body.agents,
         )
         return svc.integration_out(i, base=base, server_key=key)
 
