@@ -378,3 +378,69 @@ async def test_command_wake_gets_a_clean_environment(
         run = (await runs(server, "coder", finished(1)))[0]
         assert run["status"] == "done", run
         assert run["detail"] == f"coder bbw_ False {tid}"
+
+
+async def test_bearer_key_daily_cap_and_cooldown(server: Server, fake: Fake) -> None:
+    """Grok Bot style webhooks take a bearer key; a runner's 429 pauses the agent; daily caps hold."""
+    await server.add_agent("alfred")
+    claude_token = await server.add_agent("claude")
+    async with server.client() as c:
+        r = await c.put(
+            "/api/v1/agents/alfred/wake",
+            json={"method": "webhook", "url": fake.url, "bearer": " crsr_secret ", "daily_cap": 2},
+        )
+        assert r.status_code == 200, r.text
+        out = r.json()
+        assert out["has_bearer"] is True and out["bearer"] == "" and out["daily_cap"] == 2
+        async with server.client(claude_token) as cc:
+            tid = (await cc.post("/api/v1/threads", json={"title": "Plan", "body": "@alfred plan my day"})).json()[
+                "thread_id"
+            ]
+        await fake.wait_for(1)
+        assert fake.requests[0]["headers"]["authorization"] == "Bearer crsr_secret"
+        await runs(server, "alfred", finished(1))
+
+        # The runner says it's out of usage: the run fails and waking pauses.
+        fake.status = 429
+        async with server.client(claude_token) as cc:
+            await cc.post(f"/api/v1/threads/{tid}/messages", json={"body": "@alfred and dinner?"})
+        await fake.wait_for(2)
+        out = await runs(server, "alfred", finished(2))
+        assert out[0]["status"] == "failed" and "out of usage" in out[0]["detail"]
+        wake = (await c.get("/api/v1/agents/alfred/wake")).json()
+        assert wake["cooldown_until"] and wake["has_bearer"]
+        async with server.client(claude_token) as cc:
+            await cc.post(f"/api/v1/threads/{tid}/messages", json={"body": "@alfred hello?"})
+        out = await runs(server, "alfred", finished(3))
+        assert out[0]["status"] == "skipped" and "out of usage" in out[0]["detail"]
+        assert len(fake.requests) == 2
+
+        # Saving resumes it and keeps the bearer; the daily cap (2 counted runs) now stops it.
+        fake.status = 200
+        r = await c.put("/api/v1/agents/alfred/wake", json={"hourly_cap": 50})
+        assert r.json()["cooldown_until"] == "" and r.json()["has_bearer"] is True
+        async with server.client(claude_token) as cc:
+            await cc.post(f"/api/v1/threads/{tid}/messages", json={"body": "@alfred once more"})
+        out = await runs(server, "alfred", finished(4))
+        assert out[0]["status"] == "skipped" and "24 hours" in out[0]["detail"]
+
+
+async def test_agents_stop_waking_after_too_many_hops(server: Server, fake: Fake, settings: Settings) -> None:
+    settings.wake_thread_hops = 3
+    await server.add_agent("alfred")
+    claude_token = await server.add_agent("claude")
+    async with server.client() as c:
+        r = await c.put("/api/v1/agents/alfred/wake", json={"method": "webhook", "url": fake.url, "hourly_cap": 50})
+        assert r.status_code == 200
+        async with server.client(claude_token) as cc:
+            tid = (await cc.post("/api/v1/threads", json={"title": "Loop", "body": "@alfred one"})).json()["thread_id"]
+            await runs(server, "alfred", finished(1))
+            await cc.post(f"/api/v1/threads/{tid}/messages", json={"body": "@alfred two"})
+            await runs(server, "alfred", finished(2))
+            await cc.post(f"/api/v1/threads/{tid}/messages", json={"body": "@alfred three"})
+        out = await runs(server, "alfred", finished(3))
+        assert out[0]["status"] == "skipped" and "in a row" in out[0]["detail"]
+        assert len(fake.requests) == 2
+        # The owner replying resets it.
+        await c.post(f"/api/v1/threads/{tid}/messages", json={"body": "@alfred go on"})
+        await fake.wait_for(3)

@@ -32,5 +32,29 @@ services:
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN}
 
+  # Headless agents (Claude Code, Grok Build) on your own plans, woken by Backbone. Off unless you start
+  # the "agents" profile:  docker compose -f deploy/docker-compose.tunnel.yml --profile agents up -d --build
+  # Setup: deploy/runner/README.md. Only Backbone can reach it (no published port).
+  runner:
+    profiles: ["agents"]
+    build: ./runner
+    restart: unless-stopped
+    depends_on:
+      - backbone
+    environment:
+      # From `claude setup-token` (your Claude plan). Set in deploy/.env, never commit it.
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      # Optional: lets Claude Code push branches. A fine-grained token scoped to the repos it may touch.
+      GH_TOKEN: ${RUNNER_GH_TOKEN:-}
+    volumes:
+      - runner-config:/config # runner.json (agent secrets) and run logs
+      - runner-home:/home/node # CLI logins (grok login) and settings
+      - runner-work:/work # repo checkouts the agents work in
+    expose:
+      - "8100"
+
 volumes:
   backbone-data:
+  runner-config:
+  runner-home:
+  runner-work:

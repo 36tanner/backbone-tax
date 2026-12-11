@@ -47,6 +47,7 @@ RUNNERS: dict[str, Callable[[WakeContext], Awaitable[RunResult]]] = {
 RUN_TIMEOUT_SECONDS = 30 * 60
 EXCERPT_CHARS = 300
 HOUR = timedelta(hours=1)
+DAY = timedelta(hours=24)
 
 Key = tuple[str, str]  # (workspace, agent id)
 
@@ -206,6 +207,8 @@ class Dispatcher:
                 task_id=next((m["task_id"] for m in messages if m["task_id"]), None),
             )
             skipped = await self._over_cap(s, ws, agent_id, cfg)
+            if not skipped and not p.manual:
+                skipped = await _too_many_hops(s, ws, sorted(threads), self.settings.wake_thread_hops)
             if skipped:
                 run.status, run.detail, run.finished_at = "skipped", skipped, utcnow()
             s.add(run)
@@ -232,6 +235,12 @@ class Dispatcher:
 
     async def _over_cap(self, s: AsyncSession, ws: str, agent_id: str, cfg: dict[str, Any]) -> str | None:
         """Why this wake-up must wait (a cap or budget is reached), or None."""
+        until = wake_svc.cooling_until(cfg)
+        if until:
+            return f"@{agent_id} is out of usage until {until} (its runner said so). The mention waits in its inbox."
+        day_cap = int(cfg.get("daily_cap") or 48)
+        if await wake_svc.runs_since(s, ws, DAY, agent_id) >= day_cap:
+            return f"@{agent_id} already woke {day_cap} times in 24 hours (its cap). The mention waits in its inbox."
         agent_cap = int(cfg.get("hourly_cap") or 12)
         if await wake_svc.runs_since(s, ws, HOUR, agent_id) >= agent_cap:
             return f"@{agent_id} already woke {agent_cap} times this hour (its cap). The mention waits in its inbox."
@@ -267,6 +276,10 @@ class Dispatcher:
             run.finished_at = utcnow()
             usage_svc.from_run(s, run)
             wake_svc.record(s, run)
+            if result.cooldown_seconds:
+                agent = await s.get(Agent, (run.workspace_id, run.agent_id))
+                if agent is not None:
+                    wake_svc.start_cooldown(agent, result.cooldown_seconds)
 
 
 async def _unread(s: AsyncSession, ws: str, agent_id: str, message_ids: list[int]) -> list[int]:
@@ -312,6 +325,27 @@ async def _excerpts(s: AsyncSession, ws: str, message_ids: list[int]) -> list[di
             }
         )
     return out
+
+
+async def _too_many_hops(s: AsyncSession, ws: str, thread_ids: list[int], limit: int) -> str | None:
+    """Agents talking among themselves without the owner: after `limit` agent messages in a row in a
+    thread, stop waking anyone for it until the owner posts there. Stops ping-pong burning usage."""
+    if limit <= 0:
+        return None
+    for tid in thread_ids:
+        rows = await s.scalars(
+            select(Message.author_id)
+            .where(Message.workspace_id == ws, Message.thread_id == tid)
+            .order_by(Message.id.desc())
+            .limit(limit)
+        )
+        authors = list(rows)
+        if len(authors) >= limit and OWNER_ID not in authors:
+            return (
+                f"Thread #{tid} has {limit} agent messages in a row without you, so agents stop waking for it "
+                "until you reply there."
+            )
+    return None
 
 
 def _reason(messages: list[dict[str, object]]) -> str:
