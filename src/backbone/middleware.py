@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import time
 
+from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 log = logging.getLogger("backbone.http")
@@ -85,3 +86,28 @@ class AccessLogMiddleware:
                     (time.perf_counter() - start) * 1000,
                     extra={"actor": getattr(actor, "id", None), "status": status, "path": path},
                 )
+
+
+class McpCORSMiddleware:
+    """CORS for /mcp only, for browser-based MCP clients on the listed origins. Sits outside auth, so a
+    preflight (which carries no token) gets its answer. No credentials: browsers never send the console
+    cookie cross-site, so the cookie CSRF guard in backbone.auth still holds. Everything else stays
+    same-origin."""
+
+    def __init__(self, app: ASGIApp, origins: list[str]) -> None:
+        self.app = app
+        self.cors = CORSMiddleware(
+            app,
+            allow_origins=[o.rstrip("/") for o in origins],
+            allow_methods=["GET", "POST", "DELETE"],
+            allow_headers=["authorization", "content-type", "mcp-protocol-version", "mcp-session-id", "last-event-id"],
+            expose_headers=["mcp-session-id", "www-authenticate"],
+            allow_credentials=False,
+            max_age=600,
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and (scope["path"] == "/mcp" or scope["path"].startswith("/mcp/")):
+            await self.cors(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)

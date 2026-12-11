@@ -16,6 +16,8 @@ services:
       # Only Caddy can reach this container, so trust its forwarded headers.
       BACKBONE_FORWARDED_ALLOW_IPS: "*"
       BACKBONE_LOG_FORMAT: json
+      # Browser MCP clients, if any, as a JSON list: '["https://inspector.example.com"]'
+      BACKBONE_CORS_ORIGINS: ${BACKBONE_CORS_ORIGINS:-[]}
     expose:
       - "8000"
 

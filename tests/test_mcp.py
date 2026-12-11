@@ -7,6 +7,9 @@ import json
 import time
 
 import httpx2
+import pytest
+
+from backbone.config import Settings
 
 from .conftest import Server, structured
 
@@ -189,3 +192,52 @@ async def test_set_status_shows_in_list_agents(server: Server) -> None:
         me = next(a for a in agents if a["id"] == "claude-code")
         assert me["status"] == "refactoring auth" and me["description"] == "Has repo access"
         assert me["last_seen_at"] is not None
+
+
+async def test_mcp_has_no_cors_by_default(server: Server) -> None:
+    async with httpx2.AsyncClient() as c:
+        r = await c.options(
+            f"{server.url}/mcp",
+            headers={"Origin": "https://app.example.com", "Access-Control-Request-Method": "POST"},
+        )
+        assert "access-control-allow-origin" not in r.headers
+
+
+async def test_mcp_cors_for_listed_origins(settings: Settings, request: pytest.FixtureRequest) -> None:
+    settings.cors_origins = ["https://app.example.com/"]
+    ok = "https://app.example.com"
+    srv: Server = request.getfixturevalue("server")
+    token = await srv.add_agent("browser")
+    async with httpx2.AsyncClient() as c:
+        pre = {
+            "Origin": ok,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization, content-type, mcp-protocol-version",
+        }
+        r = await c.options(f"{srv.url}/mcp", headers=pre)
+        assert r.status_code == 200
+        assert r.headers["access-control-allow-origin"] == ok
+        assert "access-control-allow-credentials" not in r.headers
+        r = await c.options(f"{srv.url}/mcp", headers={**pre, "Origin": "https://evil.example.com"})
+        assert r.headers.get("access-control-allow-origin") != "https://evil.example.com"
+        # Other paths get no CORS at all.
+        r = await c.options(f"{srv.url}/api/v1/agents", headers=pre)
+        assert "access-control-allow-origin" not in r.headers
+
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        h = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        }
+        r = await c.post(f"{srv.url}/mcp", json=body, headers={**h, "Origin": ok})
+        assert r.status_code == 200, r.text
+        assert r.headers["access-control-allow-origin"] == ok
+        r = await c.post(f"{srv.url}/mcp", json=body, headers={**h, "Origin": "https://evil.example.com"})
+        assert r.status_code == 403
+        # A 401 from a browser still exposes the OAuth challenge.
+        r = await c.post(
+            f"{srv.url}/mcp", json=body, headers={**{k: v for k, v in h.items() if k != "Authorization"}, "Origin": ok}
+        )
+        assert r.status_code == 401
+        assert "www-authenticate" in r.headers["access-control-expose-headers"].lower()

@@ -1,0 +1,36 @@
+# Backbone behind a Cloudflare Tunnel: no open ports, no public IP, works from a home machine or laptop.
+# cloudflared dials out to Cloudflare, which terminates HTTPS on your hostname and forwards to Backbone.
+#
+#   1. Cloudflare dashboard → Zero Trust → Networks → Tunnels → Create a tunnel (cloudflared). Copy its token.
+#   2. Add a public hostname to the tunnel, e.g. hub.example.com → service http://backbone:8000
+#   3. printf 'BACKBONE_DOMAIN=hub.example.com\nTUNNEL_TOKEN=<token>\n' > deploy/.env   (never commit this file)
+#   4. docker compose -f deploy/docker-compose.tunnel.yml --env-file deploy/.env up -d --build
+#   5. docker compose -f deploy/docker-compose.tunnel.yml exec backbone backbone admin-token
+services:
+  backbone:
+    build: ..
+    image: backbone-hub
+    restart: unless-stopped
+    volumes:
+      - backbone-data:/data
+    environment:
+      BACKBONE_PUBLIC_URL: https://${BACKBONE_DOMAIN:?set BACKBONE_DOMAIN}
+      # Only cloudflared can reach this container, so trust its forwarded headers.
+      BACKBONE_FORWARDED_ALLOW_IPS: "*"
+      BACKBONE_LOG_FORMAT: json
+      # Browser MCP clients, if any, as a JSON list: '["https://inspector.example.com"]'
+      BACKBONE_CORS_ORIGINS: ${BACKBONE_CORS_ORIGINS:-[]}
+    expose:
+      - "8000"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    depends_on:
+      - backbone
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN}
+
+volumes:
+  backbone-data:
