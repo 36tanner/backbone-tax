@@ -13,6 +13,14 @@ from backbone.services import wake as wake_svc
 from backbone.services.errors import Invalid
 
 TIMEOUT_SECONDS = 15.0
+DEFAULT_COOLDOWN_SECONDS = 30 * 60
+
+
+def _retry_after(value: str | None) -> int:
+    try:
+        return int(float(value or ""))
+    except ValueError:
+        return DEFAULT_COOLDOWN_SECONDS
 
 
 async def run(ctx: WakeContext) -> RunResult:
@@ -40,6 +48,8 @@ async def run(ctx: WakeContext) -> RunResult:
         "X-Backbone-Delivery": str(ctx.run_id),
         "X-Backbone-Signature": wake_svc.sign_body(secret, body),
     }
+    if ctx.config.get("bearer"):  # e.g. a Grok Bot routine's webhook key
+        headers["Authorization"] = f"Bearer {ctx.config['bearer']}"
     try:
         await wake_svc.check_endpoint(ctx.keys, ctx.config)  # the name may point somewhere else since it was saved
     except Invalid as e:
@@ -51,4 +61,12 @@ async def run(ctx: WakeContext) -> RunResult:
         return RunResult("failed", f"Couldn't reach the webhook: {type(e).__name__}: {e}")
     if 200 <= r.status_code < 300:
         return RunResult("done", f"Delivered (HTTP {r.status_code}).")
+    if r.status_code == 429:
+        wait = _retry_after(r.headers.get("retry-after"))
+        return RunResult(
+            "failed",
+            f"The runner is out of usage for now (HTTP 429); waking pauses for {max(1, wait // 60)} min. "
+            f"{r.text[:200]}",
+            cooldown_seconds=wait,
+        )
     return RunResult("failed", f"The webhook answered HTTP {r.status_code}: {r.text[:300]}")

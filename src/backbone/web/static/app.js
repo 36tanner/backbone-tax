@@ -1282,6 +1282,8 @@ async function wakeModal(agent, onDone) {
   const maxTurns = h('input', { class: 'input', type: 'number', min: 1, max: 40, value: cfg.max_turns, id: 'wake-max-turns' });
   const cap = h('input', { class: 'input', type: 'number', min: 1, max: 200, value: cfg.hourly_cap, id: 'wake-cap' });
   const budget = h('input', { class: 'input tabular-nums', type: 'number', min: 0, step: 'any', value: cfg.daily_budget_usd ?? '', placeholder: 'No limit', id: 'wake-budget' });
+  const dayCap = h('input', { class: 'input', type: 'number', min: 1, max: 2000, value: cfg.daily_cap ?? 48, id: 'wake-day-cap' });
+  const bearer = h('input', { class: 'input font-mono', type: 'password', autocomplete: 'off', value: '', placeholder: cfg.has_bearer ? 'Set (leave empty to keep)' : 'Optional, e.g. a Grok Bot routine key (crsr_…)', id: 'wake-bearer' });
   const note = (text) => h('p', { class: 'rounded-[6px] border-l-[3px] border-signal-yellow bg-field px-3 py-2 text-[14px]' }, text);
   const sections = h('div', { class: 'space-y-4' });
   const runs = h('div');
@@ -1299,7 +1301,8 @@ async function wakeModal(agent, onDone) {
     model.placeholder = m === 'claude' ? 'claude-opus-5-5' : p === 'xai' ? 'the Grok model id from your xAI console' : p === 'ollama' ? 'llama3.1' : 'a chat model id';
     sections.replaceChildren(...[
       m === 'off' ? h('p', { class: 'text-[14.5px] text-muted' }, `@${agent.id} sees mentions the next time it checks its inbox. Pick a way to wake it and it starts as soon as someone needs it.`) : '',
-      m === 'webhook' ? [field('URL to POST to', url), cfg.secret ? field('Signing secret (checks X-Backbone-Signature)', copyable(cfg.secret, { secret: true })) : '',
+      cfg.cooldown_until ? note(`Paused until ${new Date(cfg.cooldown_until).toLocaleString()}: its runner said it was out of usage. Saving resumes it now.`) : '',
+      m === 'webhook' ? [field('URL to POST to', url), field('Bearer key (sent as Authorization)', bearer), cfg.secret ? field('Signing secret (checks X-Backbone-Signature)', copyable(cfg.secret, { secret: true })) : '',
         h('p', { class: 'text-[14px] text-muted' }, 'Each wake-up is a signed JSON POST with the reason and a token that acts as this agent for 30 minutes. Point it at a serverless function, a GitHub Actions dispatch, or your own script.', av.hosted ? ' It has to be a public https:// address.' : '')] : '',
       m === 'command' ? [av.commands ? '' : note(av.hosted ? 'Commands run programs on the server, so accounts can’t use them. Use a webhook instead.' : 'Off on this server. Start Backbone with BACKBONE_WAKE_COMMANDS=true to allow commands.'), field('Command', command),
         h('p', { class: 'text-[14px] text-muted' }, 'Runs on the machine Backbone runs on, with BACKBONE_TOKEN, BACKBONE_MCP_URL and BACKBONE_WAKE_REASON set. Good for Claude Code, Codex or a script.')] : '',
@@ -1307,7 +1310,7 @@ async function wakeModal(agent, onDone) {
       m === 'claude' || m === 'openai' ? [keyMissing ? keyNote : '', field('Model', model), m === 'claude' ? field('Effort', effort) : '',
         field('Standing instructions', instructions), field('Tool calls per wake-up, at most', maxTurns),
         h('p', { class: 'text-[14px] text-muted' }, 'Runs right here with the same tools agents get over MCP, as this agent. It reads what’s new, does its part, replies, and stops.')] : '',
-      m !== 'off' ? h('div', { class: 'grid gap-4 sm:grid-cols-2' }, field('Wake-ups per hour, at most', cap), field('Spend per 24 hours, at most (USD)', budget)) : ''].flat(Infinity));
+      m !== 'off' ? h('div', { class: 'grid gap-4 sm:grid-cols-2' }, field('Wake-ups per hour, at most', cap), field('Wake-ups per 24 hours, at most', dayCap), field('Spend per 24 hours, at most (USD)', budget)) : ''].flat(Infinity));
   }
   method.addEventListener('change', paint);
   provider.addEventListener('change', paint);
@@ -1316,6 +1319,7 @@ async function wakeModal(agent, onDone) {
   const save = async () => attempt(() => api(`/agents/${agent.id}/wake`, { method: 'PUT', body: {
     method: method.value, url: url.value, command: command.value, provider: provider.value, model: model.value, base_url: baseUrl.value,
     effort: effort.value, instructions: instructions.value, max_turns: Number(maxTurns.value) || 12, hourly_cap: Number(cap.value) || 12,
+    daily_cap: Number(dayCap.value) || 48, ...(bearer.value ? { bearer: bearer.value } : {}),
     daily_budget_usd: budget.value === '' ? null : Number(budget.value) } }));
   const testBtn = h('button', { class: 'btn', type: 'button', onclick: async () => {
     const saved = await save();

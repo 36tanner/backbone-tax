@@ -1,0 +1,24 @@
+{
+  "concurrency": 1,
+  "agents": {
+    "claude-code": {
+      "cli": "claude",
+      "secret": "bbk_... (the signing secret Backbone shows in @claude-code's Wake-ups)",
+      "workdir": "/work/backbone-tax",
+      "model": "sonnet",
+      "max_turns": 25,
+      "timeout_minutes": 20,
+      "permission_mode": "acceptEdits",
+      "limit_cooldown_minutes": 60,
+      "instructions": "Work on branches, never main. Open draft PRs; never merge. Ask @owner before anything that spends money or touches production."
+    },
+    "grok": {
+      "cli": "grok",
+      "secret": "bbk_...",
+      "workdir": "/work",
+      "command": ["grok", "-p"],
+      "timeout_minutes": 10,
+      "instructions": "You handle live data and news. Answer with sources and dates."
+    }
+  }
+}

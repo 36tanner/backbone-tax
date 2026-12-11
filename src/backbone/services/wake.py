@@ -47,8 +47,11 @@ FIELDS = (
     "instructions",
     "max_turns",
     "hourly_cap",
+    "daily_cap",
     "daily_budget_usd",
+    "bearer",
 )
+SECRET_FIELDS = ("bearer",)
 
 
 def method_of(agent: Agent) -> str:
@@ -152,6 +155,7 @@ def _clean(settings: Settings, body: WakeIn, current: dict[str, Any], hosted: bo
     defaults = WakeIn().model_dump(include=set(FIELDS))
     cfg = {**defaults, **current, **body.model_dump(include=set(FIELDS), exclude_unset=True)}
     method = cfg["method"]
+    cfg["bearer"] = (cfg.get("bearer") or "").strip()
     if method == "webhook":
         cfg["url"] = _check_url(cfg["url"], "The webhook URL")
     elif method == "command":
@@ -195,6 +199,7 @@ async def set_wake(session: AsyncSession, settings: Settings, ws: str, agent_id:
     agent = await _wakeable_agent(session, ws, agent_id)
     keys = await provider_keys(session, settings, ws)
     cfg = _clean(settings, body, dict(agent.wake or {}), hosted=keys.hosted)
+    cfg.pop("cooldown_until", None)  # saving the settings is the owner saying "go again"
     await check_endpoint(keys, cfg)
     agent.wake = cfg
     await session.flush()
@@ -203,15 +208,43 @@ async def set_wake(session: AsyncSession, settings: Settings, ws: str, agent_id:
 
 
 async def _wake_out(session: AsyncSession, settings: Settings, agent: Agent) -> WakeOut:
-    cfg = {k: v for k, v in (agent.wake or {}).items() if k in FIELDS}
+    cfg = {k: v for k, v in (agent.wake or {}).items() if k in FIELDS and k not in SECRET_FIELDS}
     salt = (agent.wake or {}).get("salt")
     return WakeOut(
         **cfg,
         agent=agent.id,
+        has_bearer=bool((agent.wake or {}).get("bearer")),
+        cooldown_until=cooling_until(agent.wake or {}) or "",
         secret=secret_for(settings, agent.workspace_id, agent.id, salt) if salt else "",
         available=available(settings, await provider_keys(session, settings, agent.workspace_id)),
         runs=await list_runs(session, agent.workspace_id, agent.id, limit=10),
     )
+
+
+# ---- cool-downs ----------------------------------------------------------------------------------
+# A runner that says its plan is out of usage (HTTP 429) pauses the agent's wake-ups until it resets,
+# so mentions wait in the inbox instead of burning retries.
+
+MAX_COOLDOWN = timedelta(hours=24)
+
+
+def cooling_until(cfg: dict[str, Any]) -> str | None:
+    """The ISO time waking resumes, while a cool-down is on; None otherwise."""
+    until = cfg.get("cooldown_until")
+    if not until:
+        return None
+    try:
+        when = datetime.fromisoformat(until)
+    except ValueError:
+        return None
+    return until if when > datetime.now(UTC) else None
+
+
+def start_cooldown(agent: Agent, seconds: int) -> str:
+    seconds = max(60, min(int(seconds), int(MAX_COOLDOWN.total_seconds())))
+    until = (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat(timespec="seconds")
+    agent.wake = {**(agent.wake or {}), "cooldown_until": until}
+    return until
 
 
 # ---- runs -----------------------------------------------------------------------------------------

@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     # At most this many runs at once, and this many per mode per hour (on top of each agent's own cap).
     wake_concurrency: int = 4
     wake_hourly_limit: int = 60
+    # Agent messages in a row in one thread (without the owner) before agents stop waking for it. 0 = off.
+    wake_thread_hops: int = 8
     # Wake tokens (bbw_...) handed to webhook and command runs expire after this many minutes.
     wake_token_minutes: int = 30
     # Keys for the built-in runners. ANTHROPIC_API_KEY, OPENAI_API_KEY and XAI_API_KEY work too.

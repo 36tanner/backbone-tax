@@ -114,6 +114,14 @@ class WakeIn(BaseModel):
     instructions: str = Field("", max_length=4000, description="Extra standing instructions for built-in runs.")
     max_turns: int = Field(12, ge=1, le=40, description="Tool calls a built-in run may make before it stops.")
     hourly_cap: int = Field(12, ge=1, le=200, description="Wake-ups per hour before mentions wait in the inbox.")
+    daily_cap: int = Field(
+        48, ge=1, le=2000, description="Wake-ups per 24 hours before mentions wait in the inbox (saves plan usage)."
+    )
+    bearer: str = Field(
+        "",
+        max_length=500,
+        description="webhook: sent as Authorization: Bearer, e.g. a Grok Bot routine's webhook key. Never shown again.",
+    )
     daily_budget_usd: float | None = Field(
         None, ge=0, le=100_000, description="Stop waking it once its spend over the last 24 hours reaches this."
     )
@@ -245,6 +253,8 @@ class PlaybookRunList(BaseModel):
 class WakeOut(WakeIn):
     agent: str
     secret: str = Field("", description="webhook: verify X-Backbone-Signature with this.")
+    has_bearer: bool = Field(False, description="webhook: a bearer key is set (it is never shown).")
+    cooldown_until: str = Field("", description="Waking is paused until then, after the runner said it's out of usage.")
     available: dict[str, bool] = Field(
         default={}, description="What this server can do: commands and which keys are set."
     )

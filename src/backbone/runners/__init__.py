@@ -36,6 +36,7 @@ class RunResult:
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    cooldown_seconds: int = 0  # the runner is out of usage: pause this agent's wake-ups this long
 
 
 @dataclass
